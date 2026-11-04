@@ -59,7 +59,8 @@ func stageMatches(r Run, proof forge.CommitProof, operation string, baseline, ca
 	}
 	for _, patch := range r.Report.Patches {
 		if patch.Delete {
-			return false
+			delete(expected, patch.Path)
+			continue
 		}
 		f := expected[patch.Path]
 		f.Path = patch.Path
@@ -158,6 +159,9 @@ func (s *Service) Reconcile(ctx context.Context, session auth.Session, org, id s
 	defer cancel()
 	for _, intent := range intents {
 		if intent.State == "pending" || intent.State == "absent" {
+			continue
+		}
+		if intent.Kind == "stage" && intent.State == "succeeded" && intent.Evidence == r.CandidateSHA && source.ValidSHA(r.CandidateSHA, "sha1") {
 			continue
 		}
 		if intent.State != "succeeded" && time.Since(intent.UpdatedAt) < 2*time.Minute {
@@ -264,6 +268,31 @@ func (s *Service) Reconcile(ctx context.Context, session auth.Session, org, id s
 				return auth.ErrForbidden
 			}
 			if err := s.workflow.ConcludeReconciledTx(ctx, tx, org, id, a.UserID, request); err != nil {
+				return err
+			}
+			return discovery.ReleaseTerminalRepairsTx(ctx, tx, org, r.Task.RepositoryID)
+		})
+		if err != nil {
+			return out, err
+		}
+		return s.Get(ctx, session, org, id)
+	}
+	if r.Task.State == domain.TaskReconciling && r.Change == nil {
+		err = s.auth.WithMutation(ctx, session, org, func(tx pgx.Tx, a domain.Actor) error {
+			if !manage(a, r.Task.RepositoryID) {
+				return auth.ErrForbidden
+			}
+			if err := recoveryReady(ctx, tx, org, id); err != nil {
+				return err
+			}
+			current, err := loadRun(ctx, tx, org, id)
+			if err != nil {
+				return err
+			}
+			if current.Version != r.Version || current.Change != nil {
+				return auth.ErrConflict
+			}
+			if err := s.workflow.FailReconciledTx(ctx, tx, org, id, a.UserID, request); err != nil {
 				return err
 			}
 			return discovery.ReleaseTerminalRepairsTx(ctx, tx, org, r.Task.RepositoryID)

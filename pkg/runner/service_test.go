@@ -27,9 +27,15 @@ import (
 	"github.com/reforgeapp/reforge/pkg/artifact"
 	"github.com/reforgeapp/reforge/pkg/auth"
 	"github.com/reforgeapp/reforge/pkg/config"
+	"github.com/reforgeapp/reforge/pkg/connections"
 	"github.com/reforgeapp/reforge/pkg/domain"
+	"github.com/reforgeapp/reforge/pkg/forge"
 	"github.com/reforgeapp/reforge/pkg/httpapi"
+	"github.com/reforgeapp/reforge/pkg/maintenance/discovery"
+	"github.com/reforgeapp/reforge/pkg/maintenance/repair"
+	"github.com/reforgeapp/reforge/pkg/privateconnector"
 	"github.com/reforgeapp/reforge/pkg/runner"
+	"github.com/reforgeapp/reforge/pkg/source"
 	"github.com/reforgeapp/reforge/pkg/store"
 	"github.com/reforgeapp/reforge/pkg/workflow"
 )
@@ -48,6 +54,31 @@ type fixture struct {
 	directory string
 	cookie    string
 	server    *httpapi.Server
+}
+
+type repairTestReader struct {
+	db         *store.Store
+	reads      int
+	currentSHA string
+}
+
+func (r *repairTestReader) Read(ctx context.Context, org, connection string, op privateconnector.Operation, authorize func(context.Context, pgx.Tx, connections.Connection) error) (privateconnector.Result, error) {
+	r.reads++
+	if r.db != nil && authorize != nil {
+		if err := r.db.Tenant(ctx, org, "", func(tx pgx.Tx) error {
+			return authorize(ctx, tx, connections.Connection{ID: connection, Version: 1, State: "healthy"})
+		}); err != nil {
+			return privateconnector.Result{}, err
+		}
+	}
+	if op.Kind == privateconnector.ForgeResolveRef && r.currentSHA != "" {
+		return privateconnector.Result{SHA: r.currentSHA}, nil
+	}
+	return privateconnector.Result{}, errors.New("native read intentionally unavailable in test")
+}
+
+func (*repairTestReader) SourceReader(string, string, func(context.Context, pgx.Tx, connections.Connection) error) source.Reader {
+	return source.Reader{}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -144,6 +175,203 @@ func (f *fixture) enqueue(t *testing.T, repo, pool, branch string) workflow.Task
 	}
 	return task
 }
+
+func seedStalledRepair(t *testing.T, f *fixture, supervisor runner.Credential, publishState string, held bool) (*repair.Service, workflow.Task, workflow.Task, *repairTestReader, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	task := f.enqueue(t, f.repos[0], f.pool.ID, "main")
+	job, err := f.service.Claim(ctx, supervisor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findingID, connectionID := domain.NewID(), domain.NewID()
+	candidate := strings.Repeat("b", 40)
+	execution := repair.ExecutionContext{
+		ConnectionID: connectionID, ConnectionVersion: 1,
+		Repository: forge.RepoRef{NativeID: "repair-fixture", FullName: "fixture/repo"},
+		Plan:       repair.Plan{TargetSHA: strings.Repeat("a", 40)},
+		Finding:    discovery.Finding{ID: findingID, OrgID: f.org, Observation: discovery.Observation{RepositoryID: task.RepositoryID, Evidence: discovery.Evidence{TargetBranch: "main"}}},
+	}
+	body, err := json.Marshal(execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO connections(org_id,id,kind,provider,name,endpoint,settings,state) VALUES($1,$2,'forge','github','Repair fixture','https://api.github.com','{}','healthy')`, f.org, connectionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE workflow_tasks SET state='publishing' WHERE org_id=$1 AND id=$2`, f.org, task.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO maintenance_findings(org_id,id,repository_id,fingerprint,source,source_id,category,severity,title,evidence,evidence_digest) VALUES($1,$2,$3,$4,'test',$5,'ci_gap','high','Stalled repair','{}',$4)`, f.org, findingID, task.RepositoryID, strings.Repeat("a", 64), task.ID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO repair_runs(org_id,task_id,repository_id,finding_id,requested_by,finding_version,finding_digest,context,state,branch,candidate_sha,report) VALUES($1,$2,$3,$4,$5,1,$6,$7,'publishing',$8,$9,'{"state":"validated","patches":[]}')`, f.org, task.ID, task.RepositoryID, findingID, f.session.User.ID, strings.Repeat("c", 64), body, "reforge/repair/"+task.ID, candidate); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO maintenance_repairs(org_id,finding_id,repository_id,task_id,evidence_digest,active) VALUES($1,$2,$3,$4,$5,true)`, f.org, findingID, task.RepositoryID, task.ID, strings.Repeat("c", 64)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO workflow_outbox(org_id,id,task_id,repository_id,operation_id,kind,idempotency_key,payload,payload_hash,state,evidence) VALUES($1,$2,$3,$4,$5,'stage','candidate','{}',$6,'succeeded',$7)`, f.org, domain.NewID(), task.ID, task.RepositoryID, domain.NewID(), strings.Repeat("d", 64), candidate); err != nil {
+			return err
+		}
+		if publishState != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO workflow_outbox(org_id,id,task_id,repository_id,operation_id,kind,idempotency_key,payload,payload_hash,state,evidence,updated_at) VALUES($1,$2,$3,$4,$5,'publish','change','{}',$6,$7,'Ambiguous publish outcome',clock_timestamp()-interval '3 minutes')`, f.org, domain.NewID(), task.ID, task.RepositoryID, domain.NewID(), strings.Repeat("e", 64), publishState); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.workflow.Complete(ctx, job.Lease, workflow.Completion{Outcome: "uncertain", Reason: "provider response lost"}); err != nil {
+		t.Fatal(err)
+	}
+	if held {
+		if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO budget_reservations(org_id,id,operation_id,repository_id,task_id,job_id,attempt_id,fingerprint,record,state) VALUES($1,$2,$3,$4,$5,$6,$7,'held','{}','reserved')`, f.org, domain.NewID(), domain.NewID(), task.RepositoryID, task.ID, job.Lease.JobID, job.Lease.AttemptID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := f.enqueue(t, f.repos[0], f.pool.ID, "main")
+	reader := &repairTestReader{}
+	service := repair.New(f.db, f.identity, nil, f.workflow, f.service, nil, nil, connections.New(f.db, f.identity, nil, true), nil, reader, nil)
+	return service, task, next, reader, candidate, connectionID
+}
+
+func TestKnownStagedRepairReconciliationFailsAndUnblocksQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		publishState string
+		held         bool
+	}{
+		{name: "verified stage", held: true},
+		{name: "unknown publish", publishState: "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			supervisor := f.enroll(t)
+			repairs, task, next, reader, candidate, _ := seedStalledRepair(t, f, supervisor, tc.publishState, tc.held)
+			if _, err := f.service.Claim(ctx, supervisor.Token); !errors.Is(err, workflow.ErrNoWork) {
+				t.Fatalf("queued work passed unresolved task: %v", err)
+			}
+			run, err := repairs.Get(ctx, f.session, f.org, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = repairs.Reconcile(ctx, f.session, f.org, task.ID, run.Version, "fixture")
+			if tc.publishState != "" {
+				if err == nil {
+					t.Fatal("unknown publish outcome was accepted")
+				}
+				current, getErr := repairs.Get(ctx, f.session, f.org, task.ID)
+				if getErr != nil || current.Task.State != domain.TaskReconciling || current.CandidateSHA != candidate {
+					t.Fatalf("unknown publish changed task/run: state=%s candidate=%s err=%v", current.Task.State, current.CandidateSHA, getErr)
+				}
+				if _, claimErr := f.service.Claim(ctx, supervisor.Token); !errors.Is(claimErr, workflow.ErrNoWork) {
+					t.Fatalf("queued work passed unknown publish: %v", claimErr)
+				}
+				return
+			}
+			if tc.held {
+				if !errors.Is(err, workflow.ErrReconciliation) {
+					t.Fatalf("active budget hold was not preserved: %v", err)
+				}
+				current, getErr := repairs.Get(ctx, f.session, f.org, task.ID)
+				if getErr != nil || current.Task.State != domain.TaskReconciling {
+					t.Fatalf("active hold changed task state: %s %v", current.Task.State, getErr)
+				}
+				if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+					_, err := tx.Exec(ctx, `DELETE FROM budget_reservations WHERE org_id=$1 AND task_id=$2`, f.org, task.ID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				_, err = repairs.Reconcile(ctx, f.session, f.org, task.ID, run.Version, "fixture")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := repairs.Get(ctx, f.session, f.org, task.ID)
+			if err != nil || current.Task.State != domain.TaskFailed || current.CandidateSHA != candidate || current.Report == nil {
+				t.Fatalf("known non-publication was not failed with evidence preserved: state=%s candidate=%s report=%t err=%v", current.Task.State, current.CandidateSHA, current.Report != nil, err)
+			}
+			if reader.reads != 0 {
+				t.Fatalf("known successful stage triggered %d provider reads", reader.reads)
+			}
+			var active bool
+			if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT active FROM maintenance_repairs WHERE org_id=$1 AND task_id=$2`, f.org, task.ID).Scan(&active)
+			}); err != nil || active {
+				t.Fatalf("terminal repair remained active: active=%t err=%v", active, err)
+			}
+			claimed, err := f.service.Claim(ctx, supervisor.Token)
+			if err != nil || claimed.Task.ID != next.ID {
+				t.Fatalf("next queued repair not claimable: task=%s err=%v", claimed.Task.ID, err)
+			}
+		})
+	}
+}
+
+func TestJobRunPreflightsMovedSourceAndSkipsValidationChild(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	supervisor := f.enroll(t)
+	task := f.enqueue(t, f.repos[0], f.pool.ID, "main")
+	job, err := f.service.Claim(ctx, supervisor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectionID, findingID := domain.NewID(), domain.NewID()
+	execution := repair.ExecutionContext{
+		ConnectionID: connectionID, ConnectionVersion: 1,
+		Repository: forge.RepoRef{NativeID: "repair-fixture", FullName: "fixture/repo"},
+		Plan:       repair.Plan{TargetSHA: strings.Repeat("a", 40)},
+		Finding:    discovery.Finding{ID: findingID, OrgID: f.org, Observation: discovery.Observation{RepositoryID: task.RepositoryID, Evidence: discovery.Evidence{TargetBranch: "main"}}},
+	}
+	body, err := json.Marshal(execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO connections(org_id,id,kind,provider,name,endpoint,settings,state) VALUES($1,$2,'forge','github','Repair fixture','https://api.github.com','{}','healthy')`, f.org, connectionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO maintenance_findings(org_id,id,repository_id,fingerprint,source,source_id,category,severity,title,evidence,evidence_digest) VALUES($1,$2,$3,$4,'test',$5,'ci_gap','high','Moved source','{}',$4)`, f.org, findingID, task.RepositoryID, strings.Repeat("a", 64), task.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO repair_runs(org_id,task_id,repository_id,finding_id,requested_by,finding_version,finding_digest,context,state,report) VALUES($1,$2,$3,$4,$5,1,$6,$7,'validated','{"state":"validated","patches":[]}')`, f.org, task.ID, task.RepositoryID, findingID, f.session.User.ID, strings.Repeat("c", 64), body)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := &repairTestReader{db: f.db, currentSHA: strings.Repeat("d", 40)}
+	repairs := repair.New(f.db, f.identity, nil, f.workflow, f.service, nil, nil, connections.New(f.db, f.identity, nil, true), nil, reader, nil)
+	if _, err = repairs.JobRun(ctx, job.Credential.Token); !errors.Is(err, repair.ErrSourceMoved) {
+		t.Fatalf("stale native source reached runner: %v", err)
+	}
+	execution.ValidationTaskID = domain.NewID()
+	body, err = json.Marshal(execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.db.Tenant(ctx, f.org, "", func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE repair_runs SET context=$3 WHERE org_id=$1 AND task_id=$2`, f.org, task.ID, body)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repairs.JobRun(ctx, job.Credential.Token); err != nil {
+		t.Fatalf("validation child compared stale PR head to target branch: %v", err)
+	}
+	if reader.reads != 1 {
+		t.Fatalf("validation child performed native preflight read; total reads=%d", reader.reads)
+	}
+}
+
 func TestEnrollmentOneUseRotationAndTenantScope(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

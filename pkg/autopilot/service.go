@@ -423,11 +423,11 @@ func (s *Service) Step(ctx context.Context, org string) error {
 		return err
 	}
 	filter := sc.repositories
-	var busy, unhealthy bool
+	var busy, recovering, working, unhealthy bool
 	var model, route, headroom, blocked string
 	var next *candidate
 	err = s.db.Tenant(ctx, org, "", func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM autopilot_attempts a JOIN workflow_tasks t ON t.org_id=a.org_id AND t.id=a.task_id WHERE a.org_id=$1 AND t.state IN `+active+`)>=coalesce((SELECT (caps->>'concurrency')::bigint FROM budget_limits WHERE org_id=$1 AND scope_kind='organisation'),2)`, org).Scan(&busy); err != nil || busy {
+		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM autopilot_attempts a JOIN workflow_tasks t ON t.org_id=a.org_id AND t.id=a.task_id WHERE a.org_id=$1 AND t.state IN `+active+`)>=coalesce((SELECT (caps->>'concurrency')::bigint FROM budget_limits WHERE org_id=$1 AND scope_kind='organisation'),2),EXISTS(SELECT 1 FROM workflow_tasks WHERE org_id=$1 AND state='reconciling'),EXISTS(SELECT 1 FROM workflow_jobs WHERE org_id=$1 AND state='running' AND lease_expires_at>clock_timestamp())`, org).Scan(&busy, &recovering, &working); err != nil || busy {
 			return err
 		}
 		if err := tx.QueryRow(ctx, environmentFailing, org).Scan(&unhealthy); err != nil || unhealthy {
@@ -493,6 +493,10 @@ func (s *Service) Step(ctx context.Context, org string) error {
 		return err
 	}
 	switch {
+	case busy && recovering:
+		return s.status(ctx, org, "Checking interrupted work before continuing")
+	case busy && !working:
+		return s.status(ctx, org, "Maintenance work is queued")
 	case busy:
 		return s.status(ctx, org, "Fixing a finding")
 	case unhealthy:
@@ -664,7 +668,7 @@ func (s *Service) queue(ctx context.Context, session auth.Session, org string, c
 func (s *Service) reconcile(ctx context.Context, session auth.Session, org string) error {
 	var tasks []string
 	err := s.db.Tenant(ctx, org, "", func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT a.task_id::text FROM autopilot_attempts a JOIN workflow_tasks t ON t.org_id=a.org_id AND t.id=a.task_id WHERE a.org_id=$1 AND t.state IN ('failed','cancelled') AND (EXISTS(SELECT 1 FROM model_turns m WHERE m.org_id=a.org_id AND m.task_id=a.task_id AND m.state IN ('unknown','dispatched')) OR EXISTS(SELECT 1 FROM maintenance_repairs r WHERE r.org_id=a.org_id AND r.task_id=a.task_id AND r.active))`, org)
+		rows, err := tx.Query(ctx, `SELECT t.id::text FROM workflow_tasks t JOIN repair_runs rr ON rr.org_id=t.org_id AND rr.task_id=t.id WHERE t.org_id=$1 AND ($2::uuid[] IS NULL OR t.repository_id=ANY($2)) AND (t.state='reconciling' OR t.state IN ('failed','cancelled') AND (EXISTS(SELECT 1 FROM model_turns m WHERE m.org_id=t.org_id AND m.task_id=t.id AND m.state IN ('unknown','dispatched')) OR EXISTS(SELECT 1 FROM maintenance_repairs r WHERE r.org_id=t.org_id AND r.task_id=t.id AND r.active))) ORDER BY t.created_at,t.id`, org, session.AutomationRepositories())
 		if err != nil {
 			return err
 		}

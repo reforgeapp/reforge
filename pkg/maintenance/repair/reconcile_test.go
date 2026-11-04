@@ -20,6 +20,14 @@ func TestStageRecoveryRequiresExactParentMarkerAndWholeTree(t *testing.T) {
 	if !stageMatches(r, proof, "operation", baseline, c) {
 		t.Fatal("exact native patch rejected")
 	}
+	deletionBaseline := baseline
+	deletionBaseline.Files = append(append([]guest.File(nil), baseline.Files...), guest.File{Path: "old-license.txt", Content: []byte("obsolete license")})
+	deletionBaseline.ManifestSHA256, _ = sandbox.SnapshotDigest(deletionBaseline.Files)
+	deletion := r
+	deletion.Report = &Report{Patches: []sandbox.Patch{{Path: "value.js", Content: []byte("new")}, {Path: "old-license.txt", Delete: true}}}
+	if !stageMatches(deletion, proof, "operation", deletionBaseline, c) {
+		t.Fatal("exact native deletion rejected")
+	}
 	for _, name := range []string{"parent", "marker", "extra", "test", "mode", "incomplete"} {
 		t.Run(name, func(t *testing.T) {
 			copy := c

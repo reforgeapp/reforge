@@ -151,6 +151,14 @@ func (s *Service) ReconcileIntentTx(ctx context.Context, tx pgx.Tx, orgID, taskI
 	return result, emitTask(ctx, tx, task, "operation.reconciled", "")
 }
 func (s *Service) ConcludeReconciledTx(ctx context.Context, tx pgx.Tx, orgID, taskID, actor, request string) error {
+	return s.concludeReconciledTx(ctx, tx, orgID, taskID, actor, request, domain.TaskCompleted, "Native publication authoritatively reconciled")
+}
+
+func (s *Service) FailReconciledTx(ctx context.Context, tx pgx.Tx, orgID, taskID, actor, request string) error {
+	return s.concludeReconciledTx(ctx, tx, orgID, taskID, actor, request, domain.TaskFailed, "Interrupted repair recovered without publication; maintenance can continue")
+}
+
+func (s *Service) concludeReconciledTx(ctx context.Context, tx pgx.Tx, orgID, taskID, actor, request string, outcome domain.TaskState, reason string) error {
 	if err := lockOrg(ctx, tx, orgID); err != nil {
 		return err
 	}
@@ -160,6 +168,12 @@ func (s *Service) ConcludeReconciledTx(ctx context.Context, tx pgx.Tx, orgID, ta
 	}
 	if t.State == domain.TaskCompleted || t.State == domain.TaskCancelled {
 		return nil
+	}
+	if outcome == domain.TaskFailed && t.State != domain.TaskReconciling {
+		if t.State == domain.TaskFailed {
+			return nil
+		}
+		return auth.ErrConflict
 	}
 	var active, unknown bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workflow_jobs WHERE org_id=$1 AND task_id=$2 AND state='running' AND lease_expires_at>clock_timestamp()), EXISTS(SELECT 1 FROM budget_reservations WHERE org_id=$1 AND task_id=$2 AND state IN ('reserved','dispatched','unknown'))`, orgID, taskID).Scan(&active, &unknown); err != nil {
@@ -171,7 +185,7 @@ func (s *Service) ConcludeReconciledTx(ctx context.Context, tx pgx.Tx, orgID, ta
 	if err = checkUncertain(ctx, tx, orgID, taskID); err != nil {
 		return err
 	}
-	state := domain.TaskCompleted
+	state := outcome
 	if t.CancellationRequested {
 		state = domain.TaskCancelled
 	}
@@ -181,7 +195,7 @@ func (s *Service) ConcludeReconciledTx(ctx context.Context, tx pgx.Tx, orgID, ta
 	if t.CancellationRequested {
 		return userTransition(ctx, tx, &t, actor, domain.TaskCancelled, "Cancellation reconciled; external outcomes checked", request)
 	}
-	return userTransition(ctx, tx, &t, actor, domain.TaskCompleted, "Native publication authoritatively reconciled", request)
+	return userTransition(ctx, tx, &t, actor, state, reason, request)
 }
 
 func (s *Service) ReconcileIntent(ctx context.Context, orgID, id, outcome, evidence string) (Intent, error) {

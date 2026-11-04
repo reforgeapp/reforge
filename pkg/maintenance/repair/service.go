@@ -886,5 +886,8 @@ func (s *Service) JobRun(ctx context.Context, credential string) (Run, error) {
 		out.Task = t
 		return err
 	})
+	if err == nil && out.Context.ValidationTaskID == "" {
+		err = s.checkNative(ctx, credential, out)
+	}
 	return out, err
 }

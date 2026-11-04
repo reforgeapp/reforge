@@ -246,7 +246,7 @@ func RepairProcessorWithCloser(config sandbox.RuntimeConfig) (Processor, func() 
 			return failed, err
 		}
 		if _, err = c.RepairPublish(ctx, j, native); err != nil {
-			return workflow.Completion{Outcome: "uncertain"}, err
+			return repairStageCompletion(err), err
 		}
 		return workflow.Completion{Outcome: "completed"}, nil
 	}
