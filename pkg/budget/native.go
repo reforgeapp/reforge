@@ -22,7 +22,7 @@ func ConfigureNativeTx(ctx context.Context, tx pgx.Tx, org, connection, model, e
 	if _, err = tx.Exec(ctx, `INSERT INTO budget_limits(org_id,scope_kind,scope_id,period,period_start,period_end,version,caps) VALUES($1,'connection',$2,'daily',date_trunc('day',now()),date_trunc('day',now())+interval '1 day',1,$3) ON CONFLICT(org_id,scope_kind,scope_id) DO NOTHING`, org, connection, []byte(caps)); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO budget_limits(org_id,scope_kind,scope_id,period,period_start,period_end,version,caps) VALUES($1,'organisation',$1,'monthly',date_trunc('month',now()),date_trunc('month',now())+interval '1 month',1,'{"micro_usd":0,"tokens":20000000,"milliseconds":21600000,"requests":1000,"concurrency":2}'::jsonb) ON CONFLICT(org_id,scope_kind,scope_id) DO NOTHING`, org); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO budget_limits(org_id,scope_kind,scope_id,period,period_start,period_end,version,caps) VALUES($1,'organisation',$1,'daily',date_trunc('day',now()),date_trunc('day',now())+interval '1 day',1,'{"micro_usd":0,"tokens":20000000,"milliseconds":21600000,"requests":1000,"concurrency":2}'::jsonb) ON CONFLICT(org_id,scope_kind,scope_id) DO NOTHING`, org); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE budget_limits SET caps=jsonb_build_object('tokens',20000000,'milliseconds',21600000,'requests',1000,'concurrency',2)||jsonb_strip_nulls(caps),version=version+1 WHERE org_id=$1 AND scope_kind='organisation' AND scope_id=$1 AND (caps->>'tokens' IS NULL OR caps->>'milliseconds' IS NULL OR caps->>'requests' IS NULL OR caps->>'concurrency' IS NULL)`, org)
