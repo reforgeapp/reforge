@@ -354,7 +354,7 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 	if followUp != "" && !replacement {
 		targetSHA = f.Evidence.HeadSHA
 	}
-	owner := in.Owner && !(f.Source == "forge_change" && f.Evidence.Change != nil && f.Evidence.Ownership == "bot" && slices.Contains([]string{"renovate", "dependabot"}, f.Evidence.Bot))
+	owner := in.Owner && !(f.Source == "forge_change" && f.Evidence.Change != nil && f.Evidence.Ownership == "bot" && slices.Contains([]string{"renovate", "dependabot"}, f.Evidence.Bot) && !discovery.Conflicting(*f.Evidence.Change))
 	plan, err := freeze(in.Recipe, image, f.Evidence.HeadSHA, targetSHA, files, resolved.Policy.ForbiddenPaths, owner)
 	if err != nil {
 		return out, err

@@ -1211,6 +1211,8 @@ func Goal(f discovery.Finding) string {
 		for _, file := range f.Evidence.TrackedFiles {
 			fmt.Fprintf(&b, "Tracked file: %s (%d bytes, mode %s, blob %s)\n", file.Path, file.Size, file.Mode, file.SHA)
 		}
+	case f.Evidence.Change != nil && f.Evidence.Bot != "" && discovery.Conflicting(*f.Evidence.Change):
+		fmt.Fprintf(&b, "Dependency pull request #%s from %s conflicts with the default branch and cannot be rebased. Apply the same dependency updates to the default branch yourself with update_dependency, plus any fixes needed; %s closes its pull request once the default branch has them.\n", f.Evidence.Change.ID, f.Evidence.Bot, f.Evidence.Bot)
 	case f.Evidence.Change != nil && f.Evidence.Bot != "":
 		fmt.Fprintf(&b, "Dependency pull request #%s from %s fails CI. Make the default branch compatible with the update, or apply the update yourself with any needed fixes.\n", f.Evidence.Change.ID, f.Evidence.Bot)
 	case f.Evidence.Change != nil:

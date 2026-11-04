@@ -180,7 +180,11 @@ func failedChecks(checks []forge.Check) bool {
 }
 
 func RepairConflict(change forge.Change) bool {
-	if change.State != "open" && change.State != "opened" || change.Draft || !strings.HasPrefix(change.HeadBranch, "reforge/repair/") || change.Repository.NativeID == "" || change.HeadRepository != change.Repository || change.TargetRepository != change.Repository {
+	return strings.HasPrefix(change.HeadBranch, "reforge/repair/") && Conflicting(change)
+}
+
+func Conflicting(change forge.Change) bool {
+	if change.State != "open" && change.State != "opened" || change.Draft || change.Repository.NativeID == "" || change.HeadRepository != change.Repository || change.TargetRepository != change.Repository {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(change.MergeStatus)) {
@@ -741,6 +745,8 @@ func (s *Service) collect(ctx context.Context, lease scanLease) ([]Observation, 
 			}
 			e.Behind = *compared.Behind
 			switch {
+			case Conflicting(change):
+				e.TargetSHA = resolved.SHA
 			case waitsForTarget(targetChecks, observed):
 				e.Blockers = append(e.Blockers, WaitingForTarget)
 			case e.Behind > 0:

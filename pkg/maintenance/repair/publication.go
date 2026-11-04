@@ -128,10 +128,11 @@ func (s *Service) checkNative(ctx context.Context, credential string, r Run, sta
 	if err != nil {
 		return err
 	}
-	if current.SHA != c.Plan.TargetSHA && (!staged || c.Finding.Evidence.Change != nil) {
+	replacesBot := c.Finding.Evidence.Bot != "" && c.Plan.Owner
+	if current.SHA != c.Plan.TargetSHA && (!staged || c.Finding.Evidence.Change != nil && !replacesBot) {
 		return discoveryStale()
 	}
-	if c.Finding.Evidence.Change != nil {
+	if c.Finding.Evidence.Change != nil && !replacesBot {
 		current, err = s.reader.Read(ctx, c.Finding.OrgID, c.ConnectionID, privateconnector.Operation{ID: domain.NewID(), Kind: privateconnector.ForgeReadChange, Change: &privateconnector.ChangeArgs{Repository: c.Repository, ChangeID: c.Finding.Evidence.Change.ID}}, authorize)
 		if err != nil {
 			return err
