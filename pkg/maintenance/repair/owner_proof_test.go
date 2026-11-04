@@ -135,6 +135,22 @@ func TestNativeGoChecksPreserveOwnerEvidence(t *testing.T) {
 	}
 }
 
+func TestNativeGoChecksMatchCanonicalCIBaseline(t *testing.T) {
+	files := map[string][]byte{"go.mod": []byte("module example.com/repo\n"), "main_test.go": []byte("package main\n")}
+	plan, err := freeze("go", "sha256:"+strings.Repeat("a", 64), strings.Repeat("b", 40), strings.Repeat("c", 40), files, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Recipe.Commands = []recipes.Command{{ID: "go-01", Directory: ".", Args: []string{"go", "test", "-json", "./..."}, ReportFormat: "json"}}
+	plan.Digest = planDigest(plan)
+	report := Report{Mode: "ci", State: "validated", Baseline: []CheckResult{{CommandID: "go-01", Complete: true, Cases: map[string]string{"internal/x/TestAdd": "pass"}}}}
+	runtime := &nativeGoProofRuntime{retryRuntime: retryRuntime{files: files}, output: []byte(`{"Action":"pass","Package":"example.com/repo/internal/x","Test":"TestAdd"}` + "\n")}
+	native, err := Engine{Runtime: runtime}.ValidateNative(context.Background(), plan, strings.Repeat("d", 40), snapshotForEngine(t, plan.TargetSHA, files), report)
+	if err != nil {
+		t.Fatalf("native checks=%+v error=%v", native.Checks, err)
+	}
+}
+
 func TestGoCasesRemainComparableAcrossModulePathChange(t *testing.T) {
 	command := recipes.Command{Directory: ".", Args: []string{"go", "test", "-json", "./..."}, ReportFormat: "json"}
 	baseline := []CheckResult{{Cases: map[string]string{

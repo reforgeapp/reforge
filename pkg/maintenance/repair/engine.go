@@ -734,7 +734,7 @@ func (e Engine) ValidateNative(ctx context.Context, p Plan, sha string, target s
 	if err != nil {
 		return out, err
 	}
-	if repaired.Mode == "owner" {
+	if repaired.Mode == "owner" || repaired.Mode == "ci" {
 		out.Checks = canonicalizeGoCases(out.Checks, p.Recipe.Commands, files)
 	}
 	if !Verified(p, baseline, out.Checks) && !(repaired.State == "unverified" && ProposalReady(p, baseline, out.Checks)) {
