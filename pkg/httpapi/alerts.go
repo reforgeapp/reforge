@@ -9,6 +9,7 @@ import (
 	"github.com/reforgeapp/reforge/pkg/alerts"
 	"github.com/reforgeapp/reforge/pkg/auth"
 	"github.com/reforgeapp/reforge/pkg/domain"
+	"github.com/reforgeapp/reforge/pkg/network"
 )
 
 func (s *Server) RegisterAlerts(service *alerts.Service) {
@@ -88,10 +89,12 @@ func (s *Server) RegisterAlerts(service *alerts.Service) {
 		switch {
 		case errors.Is(err, alerts.ErrNotConfigured):
 			Fail(c, 409, "email_unconfigured", "Enter a mail server host and from address", false)
+		case errors.Is(err, network.ErrDestination):
+			IdentityFailure(c, auth.ErrInvalid)
 		case errors.Is(err, auth.ErrForbidden), errors.Is(err, auth.ErrInvalid):
 			IdentityFailure(c, err)
 		case err != nil:
-			Fail(c, 502, "email_failed", "The mail server rejected the message: "+err.Error(), false)
+			Fail(c, 502, "email_failed", "The mail server could not deliver the test message", false)
 		default:
 			c.Status(204)
 		}

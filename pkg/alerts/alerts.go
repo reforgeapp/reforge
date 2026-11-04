@@ -7,8 +7,10 @@ import (
 	"errors"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/smtp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 
 	"github.com/reforgeapp/reforge/pkg/auth"
 	"github.com/reforgeapp/reforge/pkg/domain"
+	"github.com/reforgeapp/reforge/pkg/network"
 	"github.com/reforgeapp/reforge/pkg/secrets"
 	"github.com/reforgeapp/reforge/pkg/store"
 )
@@ -25,6 +28,7 @@ var ErrNotConfigured = errors.New("server email is not configured")
 type SMTP struct {
 	Address, Username, Password, From, Security, ServerName string
 	SkipVerify                                              bool
+	RestrictPublic                                          bool
 }
 
 type Settings struct {
@@ -49,16 +53,21 @@ type Vault interface {
 }
 
 type Service struct {
-	vault     Vault
-	db        *store.Store
-	auth      *auth.Service
-	smtp      SMTP
-	publicURL string
-	send      func(SMTP, []string, email) error
+	vault       Vault
+	db          *store.Store
+	auth        *auth.Service
+	smtp        SMTP
+	publicURL   string
+	development bool
+	send        func(SMTP, []string, email) error
 }
 
 func New(db *store.Store, identity *auth.Service, vault Vault, server SMTP, publicURL string) *Service {
 	return &Service{db: db, auth: identity, vault: vault, smtp: server, publicURL: strings.TrimRight(publicURL, "/"), send: deliver}
+}
+
+func (s *Service) SetDevelopment(development bool) {
+	s.development = development
 }
 
 func binding(org string) secrets.Binding {
@@ -69,7 +78,14 @@ func (s *Service) server(ctx context.Context, org string, settings Settings) (SM
 	if settings.Address == "" {
 		return s.smtp, s.smtp.Address != "" && s.smtp.From != ""
 	}
-	server := SMTP{Address: settings.Address, Username: settings.Username, From: settings.From, Security: settings.Security, SkipVerify: !settings.Verify}
+	server := SMTP{
+		Address:        settings.Address,
+		Username:       settings.Username,
+		From:           settings.From,
+		Security:       settings.Security,
+		SkipVerify:     !settings.Verify && s.development,
+		RestrictPublic: !s.development,
+	}
 	if len(settings.password) > 0 {
 		var envelope secrets.Envelope
 		if json.Unmarshal(settings.password, &envelope) != nil {
@@ -79,6 +95,7 @@ func (s *Service) server(ctx context.Context, org string, settings Settings) (SM
 		if err != nil {
 			return server, false
 		}
+		defer clear(plain)
 		server.Password = string(plain)
 	}
 	return server, server.From != ""
@@ -102,13 +119,30 @@ func (s *Service) Get(ctx context.Context, session auth.Session, org string) (Se
 	return out, err
 }
 
-func normalise(in *Settings) error {
+func allowedSMTPPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	if err != nil || strconv.Itoa(n) != port {
+		return false
+	}
+	return n == 25 || n == 465 || n == 587 || n == 2525
+}
+
+func normalise(in *Settings, allowPrivate bool) error {
 	if len(in.Recipients) > 20 || len(in.Address) > 255 || len(in.Username) > 255 || in.Password != nil && len(*in.Password) > 1024 {
 		return auth.ErrInvalid
 	}
 	if in.Address != "" {
-		if host, port, err := net.SplitHostPort(in.Address); err != nil || host == "" || port == "" {
+		host, port, err := net.SplitHostPort(in.Address)
+		if err != nil || host == "" || !allowedSMTPPort(port) {
 			return auth.ErrInvalid
+		}
+		if !allowPrivate {
+			if ip, err := netip.ParseAddr(host); err == nil && !network.IsPublicIP(ip.Unmap()) {
+				return auth.ErrInvalid
+			}
+			if !in.Verify {
+				return auth.ErrInvalid
+			}
 		}
 		if _, err := mail.ParseAddress(in.From); err != nil {
 			return auth.ErrInvalid
@@ -129,7 +163,7 @@ func normalise(in *Settings) error {
 
 func (s *Service) Put(ctx context.Context, session auth.Session, org string, in Settings, expected int64) (Settings, error) {
 	var out Settings
-	if err := normalise(&in); err != nil {
+	if err := normalise(&in, s.development); err != nil {
 		return out, err
 	}
 	err := s.auth.WithMutation(ctx, session, org, func(tx pgx.Tx, a domain.Actor) error {
@@ -168,16 +202,24 @@ func (s *Service) Put(ctx context.Context, session auth.Session, org string, in 
 }
 
 func (s *Service) Test(ctx context.Context, session auth.Session, org string, settings Settings) error {
-	if err := normalise(&settings); err != nil {
+	if err := normalise(&settings, s.development); err != nil {
 		return err
 	}
 	err := s.auth.WithActor(ctx, session, org, func(tx pgx.Tx, a domain.Actor) error {
 		if !manage(a) {
 			return auth.ErrForbidden
 		}
+		if settings.Address != "" && a.Role != domain.Owner {
+			return auth.ErrForbidden
+		}
 		saved, err := s.settingsTx(ctx, tx, org)
-		settings.password = saved.password
-		return err
+		if err != nil {
+			return err
+		}
+		if settings.Password == nil && settings.Address != "" && settings.Address == saved.Address && settings.Username == saved.Username && settings.Security == saved.Security && settings.Verify == saved.Verify {
+			settings.password = saved.password
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -294,12 +336,44 @@ func (s *Service) orgName(ctx context.Context, org string) string {
 	return name
 }
 
+func resolveSMTPTargets(ctx context.Context, host string, restrictPublic bool) ([]netip.Addr, error) {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		addr := ip.Unmap()
+		if restrictPublic && !network.IsPublicIP(addr) {
+			return nil, network.ErrDestination
+		}
+		return []netip.Addr{addr}, nil
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return nil, network.ErrDestination
+	}
+	out := make([]netip.Addr, 0, len(ips))
+	for _, ip := range ips {
+		addr := ip.Unmap()
+		if restrictPublic && !network.IsPublicIP(addr) {
+			return nil, network.ErrDestination
+		}
+		out = append(out, addr)
+	}
+	return out, nil
+}
+
 func deliver(server SMTP, to []string, e email) error {
 	body, err := e.html()
 	if err != nil {
 		return err
 	}
-	host, _, err := net.SplitHostPort(server.Address)
+	host, port, err := net.SplitHostPort(server.Address)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ips, err := resolveSMTPTargets(ctx, host, server.RestrictPublic)
 	if err != nil {
 		return err
 	}
@@ -307,15 +381,26 @@ func deliver(server SMTP, to []string, e email) error {
 	if server.ServerName != "" {
 		name = server.ServerName
 	}
-	config := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, InsecureSkipVerify: server.SkipVerify}
+	config := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12, InsecureSkipVerify: server.SkipVerify && !server.RestrictPublic}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	var conn net.Conn
-	if server.Security == "tls" {
-		conn, err = tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", server.Address, config)
-	} else {
-		conn, err = net.DialTimeout("tcp", server.Address, 15*time.Second)
+	for _, ip := range ips {
+		conn, err = dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			break
+		}
 	}
 	if err != nil {
 		return err
+	}
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if server.Security == "tls" {
+		tlsConn := tls.Client(conn, config)
+		if err = tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return err
+		}
+		conn = tlsConn
 	}
 	client, err := smtp.NewClient(conn, host)
 	if err != nil {
