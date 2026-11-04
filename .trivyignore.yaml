@@ -1,0 +1,23 @@
+vulnerabilities:
+  - id: CVE-2026-116587
+    paths: &checkpointgofer
+      - app/gvisor/gvisor-bin/checkpointgofer
+      - out/gvisor/gvisor-bin/checkpointgofer
+    expired_at: 2026-12-31
+    statement: gVisor 20261123.2 checkpoint sidecar; Reforge never checkpoints sandboxes. Drop when gVisor ships patched deps.
+  - id: CVE-2026-78661
+    paths: *checkpointgofer
+    expired_at: 2026-12-31
+    statement: gVisor 20261123.2 checkpoint sidecar; Reforge never checkpoints sandboxes. Drop when gVisor ships patched deps.
+  - id: CVE-2026-84304
+    paths: *checkpointgofer
+    expired_at: 2026-12-31
+    statement: gVisor 20261123.2 checkpoint sidecar; Reforge never checkpoints sandboxes. Drop when gVisor ships patched deps.
+  - id: CVE-2026-84445
+    paths: *checkpointgofer
+    expired_at: 2026-12-31
+    statement: gVisor 20261123.2 checkpoint sidecar; Reforge never checkpoints sandboxes. Drop when gVisor ships patched deps.
+  - id: GHSA-hrxh-6v49-42gf
+    paths: *checkpointgofer
+    expired_at: 2026-12-31
+    statement: gVisor 20261123.2 checkpoint sidecar; Reforge never checkpoints sandboxes. Drop when gVisor ships patched deps.
