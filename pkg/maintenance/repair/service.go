@@ -363,6 +363,9 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 		a, _ := recipes.Lookup(plan.Recipe.Name)
 		b := a.Budget.Clamp()
 		plan.Owner, plan.MaxChangedLines, plan.Recipe.MaxFiles, plan.Recipe.MaxPatchBytes, plan.Recipe.MaxGenerated, plan.Recipe.MaxTurns = true, b.Lines, b.Files, b.Bytes, b.GeneratedBytes, b.Turns
+	} else if in.Owner {
+		a, _ := recipes.Lookup(plan.Recipe.Name)
+		plan.Recipe.MaxGenerated = a.Budget.Clamp().GeneratedBytes
 	}
 	if plan.Recipe.Name == "config" {
 		plan.Recipe.AllowedPaths = botConfigPaths(forgeProvider)

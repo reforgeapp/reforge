@@ -639,3 +639,23 @@ func TestOwnerRegenerateStagesOutputs(t *testing.T) {
 		t.Fatal("staged a file outside outputs")
 	}
 }
+
+func TestCheckCIPatchAdmitsGeneratedDataOnlyWithBudget(t *testing.T) {
+	plan, files := testPlan(t)
+	files["dist/LICENSES/old/LICENSE"] = []byte("old\n")
+	bundle := []sandbox.Patch{{Path: "dist/LICENSES/MODULES.tsv", Content: []byte(strings.Repeat("mod\tv1\n", 1000))}, {Path: "dist/LICENSES/old/LICENSE", Delete: true}}
+	if CheckCIPatch(plan, files, bundle, nil) == nil {
+		t.Fatal("generated data accepted without a generated budget")
+	}
+	plan.Recipe.MaxGenerated = 1 << 20
+	if err := CheckCIPatch(plan, files, bundle, nil); err != nil {
+		t.Fatalf("generated data rejected: %v", err)
+	}
+	if CheckCIPatch(plan, files, []sandbox.Patch{{Path: "dist/app.js", Content: []byte("x")}}, nil) == nil {
+		t.Fatal("generated code accepted")
+	}
+	plan.Recipe.MaxGenerated = 10
+	if CheckCIPatch(plan, files, bundle, nil) == nil {
+		t.Fatal("generated budget not enforced")
+	}
+}

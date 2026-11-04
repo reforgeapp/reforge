@@ -18,6 +18,7 @@ import (
 	"github.com/reforgeapp/reforge/pkg/domain"
 	"github.com/reforgeapp/reforge/pkg/maintenance/discovery"
 	"github.com/reforgeapp/reforge/pkg/model"
+	"github.com/reforgeapp/reforge/pkg/policy"
 	"github.com/reforgeapp/reforge/pkg/sandbox"
 	"github.com/reforgeapp/reforge/pkg/sandbox/guest"
 	"github.com/reforgeapp/reforge/pkg/skills"
@@ -111,7 +112,14 @@ func editable(baseline map[string][]byte, patches []sandbox.Patch, updates []Dep
 func CheckCIPatch(p Plan, baseline map[string][]byte, patches []sandbox.Patch, updates []DependencyUpdate) error {
 	allowed := editable(baseline, patches, updates)
 	source := []sandbox.Patch{}
+	counted := []sandbox.Patch{}
+	generated := 0
 	for _, patch := range patches {
+		if !allowed[patch.Path] && generatedData(p, baseline, patch) {
+			generated += len(patch.Content)
+			continue
+		}
+		counted = append(counted, patch)
 		if !allowed[patch.Path] {
 			source = append(source, patch)
 			continue
@@ -120,7 +128,7 @@ func CheckCIPatch(p Plan, baseline map[string][]byte, patches []sandbox.Patch, u
 			return ErrPatch
 		}
 	}
-	if p.MaxChangedLines > 0 && PatchLines(baseline, patches) > p.MaxChangedLines {
+	if generated > p.Recipe.MaxGenerated || p.MaxChangedLines > 0 && PatchLines(baseline, counted) > p.MaxChangedLines {
 		return ErrPatch
 	}
 	if len(source) == 0 {
@@ -130,6 +138,28 @@ func CheckCIPatch(p Plan, baseline map[string][]byte, patches []sandbox.Patch, u
 		return nil
 	}
 	return CheckPatch(p, baseline, source)
+}
+
+var codeExtensions = []string{".go", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".py", ".rb", ".php", ".java", ".kt", ".rs", ".c", ".h", ".cc", ".cpp", ".sh", ".bash", ".ps1", ".html", ".wasm", ".so", ".yaml", ".yml"}
+
+func generatedData(p Plan, baseline map[string][]byte, patch sandbox.Patch) bool {
+	dirs := strings.Split(path.Dir(strings.ToLower(patch.Path)), "/")
+	if p.Recipe.MaxGenerated == 0 || !slices.Contains(dirs, "dist") && !slices.Contains(dirs, "generated") || slices.Contains(codeExtensions, strings.ToLower(path.Ext(patch.Path))) || !guest.ValidPath(patch.Path) || protectedPath(patch.Path) {
+		return false
+	}
+	if _, protected := p.ProtectedHashes[patch.Path]; protected {
+		return false
+	}
+	for _, pattern := range p.ForbiddenPaths {
+		if policy.ForbiddenPath(pattern, patch.Path) {
+			return false
+		}
+	}
+	if patch.Delete {
+		_, exists := baseline[patch.Path]
+		return exists && len(patch.Content) == 0
+	}
+	return utf8.Valid(patch.Content) && bytes.IndexByte(patch.Content, 0) < 0
 }
 
 func PatchLines(baseline map[string][]byte, patches []sandbox.Patch) int {
@@ -438,6 +468,7 @@ func (e Engine) runCI(ctx context.Context, p Plan, out Report, files map[string]
 	prompt := "You maintain this repository. Its CI failed, but the failure does not reproduce with the repository's own test commands, so work from the CI logs below. Decide the correct action:\n" +
 		"- a vulnerable or broken dependency: call update_dependency (manifests and lockfiles are regenerated for you);\n" +
 		"- a source or CI workflow problem (for example a pinned toolchain version): edit_file for a targeted change, or apply_patch with the complete file for small files; never remove or weaken security scans or tests;\n" +
+		"- a committed generated file out of date with dependencies (license bundle, generated code or data): call regenerate with the repository's generator script; this is fixable, do not skip it;\n" +
 		"- already addressed by an open Reforge fix that is not marked CI failing, or not fixable from this repository (missing secret, external outage, provider permissions): call skip with the reason.\n" +
 		"Turns are limited but tool calls within a turn are not: put every independent read in the same turn.\n" +
 		"The log shows only the first failing step. Before finish, inspect the CI workflows and review every step affected by your change, including pinned toolchains, module checks, builds, tests and security scans; keep versions consistent and never weaken checks. The runner may not have hosted services, network access or every CI tool, so do not repeat a command that reports an unavailable binary, service or network just to prove the same step. Leave unavailable checks intact, say what could not be verified, and rely on native PR CI for hosted checks.\n" +
@@ -448,6 +479,9 @@ func (e Engine) runCI(ctx context.Context, p Plan, out Report, files map[string]
 		"\nFiles:\n" + index
 	system := "Maintain the repository and address the failed CI. Inspect affected workflow steps, run available repository checks, and preserve all tests and security checks. Hosted checks may require unavailable services or tools; report what could not be verified and rely on native PR CI for those results. Prefer the smallest correct change."
 	tools := ciTools()
+	if p.Recipe.MaxGenerated > 0 && e.Regenerate != nil {
+		tools = append(tools, ownerTools()[slices.IndexFunc(ownerTools(), func(t model.Tool) bool { return t.Name == "regenerate" })])
+	}
 	if owner {
 		system = "You own and maintain this repository. Use actual tools to read repository files, apply small changes, run_checks, then finish or skip. Describing tool calls or test results does not execute them. Never invent file contents or results. Preserve tests and security checks; native PR CI is the final feedback for hosted checks."
 		if p.Recipe.Name == "bootstrap" {
@@ -815,7 +849,7 @@ func (e Engine) runCI(ctx context.Context, p Plan, out Report, files map[string]
 				reply = bounded(fmt.Sprintf("Disposable offline workspace ended; all filesystem mutations were discarded. Persist changes with edit_file, write_file, delete_file or update_dependency.\nexit %d (timed out: %v, truncated: %v)\n%s", result.ExitCode, result.TimedOut, result.Truncated, result.Output))
 			case "regenerate":
 				var g Regeneration
-				if !owner || e.Regenerate == nil || json.Unmarshal(call.Arguments, &g) != nil || !g.Valid() {
+				if !owner && p.Recipe.MaxGenerated == 0 || e.Regenerate == nil || json.Unmarshal(call.Arguments, &g) != nil || !g.Valid() {
 					reply = "Regeneration rejected: script must be a repository path and outputs one to ten repository paths"
 					break
 				}
