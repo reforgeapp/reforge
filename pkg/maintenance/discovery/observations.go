@@ -60,6 +60,9 @@ func ObserveTx(ctx context.Context, tx pgx.Tx, org string, in Observation, actor
 		change.Body = ""
 		change.URL = ""
 		digestEvidence.Change = &change
+		if in.Evidence.Bot != "" && Conflicting(change) {
+			digestEvidence.TargetSHA = change.TargetSHA
+		}
 	}
 	evidenceDigest := digest(digestEvidence)
 	f, err = scanFinding(tx.QueryRow(ctx, `SELECT `+columns+` FROM maintenance_findings WHERE org_id=$1 AND repository_id=$2 AND fingerprint=$3`, org, in.RepositoryID, fingerprint))

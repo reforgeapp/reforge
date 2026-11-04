@@ -1212,7 +1212,7 @@ func Goal(f discovery.Finding) string {
 			fmt.Fprintf(&b, "Tracked file: %s (%d bytes, mode %s, blob %s)\n", file.Path, file.Size, file.Mode, file.SHA)
 		}
 	case f.Evidence.Change != nil && f.Evidence.Bot != "" && discovery.Conflicting(*f.Evidence.Change):
-		fmt.Fprintf(&b, "Dependency pull request #%s from %s conflicts with the default branch and cannot be rebased. Apply the same dependency updates to the default branch yourself with update_dependency, plus any fixes needed; %s closes its pull request once the default branch has them.\n", f.Evidence.Change.ID, f.Evidence.Bot, f.Evidence.Bot)
+		fmt.Fprintf(&b, "Dependency pull request #%s from %s conflicts with the default branch and cannot be rebased. Use read_original_file to inspect its manifests. Apply the same dependency updates to the default branch yourself with update_dependency, plus any fixes needed; %s closes its pull request once the default branch has them. If the default branch already has every update, skip without staging changes; reason must begin with Obsolete: and cite the versions.\n", f.Evidence.Change.ID, f.Evidence.Bot, f.Evidence.Bot)
 	case f.Evidence.Change != nil && f.Evidence.Bot != "":
 		fmt.Fprintf(&b, "Dependency pull request #%s from %s fails CI. Make the default branch compatible with the update, or apply the update yourself with any needed fixes.\n", f.Evidence.Change.ID, f.Evidence.Bot)
 	case f.Evidence.Change != nil:
@@ -1235,7 +1235,7 @@ func Goal(f discovery.Finding) string {
 }
 
 func ConflictFinding(f discovery.Finding) bool {
-	return f.Evidence.Change != nil && discovery.RepairConflict(*f.Evidence.Change)
+	return f.Evidence.Change != nil && (discovery.RepairConflict(*f.Evidence.Change) || f.Evidence.Bot != "" && discovery.Conflicting(*f.Evidence.Change))
 }
 
 func wrapUp(ctx context.Context, p Plan, turn int) string {
