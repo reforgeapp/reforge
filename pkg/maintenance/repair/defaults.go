@@ -12,6 +12,8 @@ import (
 	"github.com/reforgeapp/reforge/pkg/policy"
 )
 
+const PoolOrder = `coalesce((SELECT sum(n.slots) FROM runners n WHERE n.org_id=p.org_id AND n.pool_id=p.id AND n.state='active' AND n.credential_expires_at>now() AND n.last_seen_at>now()-interval '5 minutes'),0)-(SELECT count(*) FROM workflow_tasks t WHERE t.org_id=p.org_id AND t.runner_pool_id=p.id AND t.state IN ('queued','reproducing','planning','repairing','validating','publishing','reconciling','cancelling')) DESC,p.builtin DESC,p.created_at`
+
 type Defaults struct {
 	ModelConnectionID string   `json:"model_connection_id"`
 	ModelRoute        string   `json:"model_route"`
@@ -80,7 +82,7 @@ func (s *Service) Defaults(ctx context.Context, session auth.Session, org, repo 
 		} else {
 			out.ModelConnectionID, out.Model, out.ModelRoute = candidates[0].ID, candidates[0].Name, candidates[0].Route
 		}
-		err = tx.QueryRow(ctx, `SELECT p.id::text,p.name FROM runner_pools p JOIN runner_pool_repositories pr ON pr.org_id=p.org_id AND pr.pool_id=p.id WHERE p.org_id=$1 AND pr.repository_id=$2 AND p.state='active' AND EXISTS(SELECT 1 FROM runners n WHERE n.org_id=p.org_id AND n.pool_id=p.id AND n.state='active' AND n.credential_expires_at>now() AND n.last_seen_at>now()-interval '5 minutes') ORDER BY p.builtin DESC,p.created_at LIMIT 1`, org, repo).Scan(&out.RunnerPoolID, &out.Pool)
+		err = tx.QueryRow(ctx, `SELECT p.id::text,p.name FROM runner_pools p JOIN runner_pool_repositories pr ON pr.org_id=p.org_id AND pr.pool_id=p.id WHERE p.org_id=$1 AND pr.repository_id=$2 AND p.state='active' AND EXISTS(SELECT 1 FROM runners n WHERE n.org_id=p.org_id AND n.pool_id=p.id AND n.state='active' AND n.credential_expires_at>now() AND n.last_seen_at>now()-interval '5 minutes') ORDER BY `+PoolOrder+` LIMIT 1`, org, repo).Scan(&out.RunnerPoolID, &out.Pool)
 		if errors.Is(err, pgx.ErrNoRows) {
 			out.Blockers = append(out.Blockers, "Operator: restore this repository's runner")
 		} else if err != nil {
