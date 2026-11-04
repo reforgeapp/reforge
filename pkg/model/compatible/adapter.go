@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -406,6 +407,7 @@ type streamState struct {
 	text         strings.Builder
 	reasoning    strings.Builder
 	calls        []*callState
+	slots        map[int]int
 }
 
 func (p *Provider) readStream(ctx context.Context, reader io.Reader, state *streamState, emit func(model.Event) error) error {
@@ -463,12 +465,12 @@ func (p *Provider) readStream(ctx context.Context, reader io.Reader, state *stre
 }
 
 func (s *streamState) accept(chunk chatChunk) error {
-	invalid := func() error {
-		return &domain.ProviderError{Kind: "protocol", Message: "invalid compatible stream identity or tool fragments", Uncertain: true}
+	invalid := func(reason string) error {
+		return &domain.ProviderError{Kind: "protocol", Message: "invalid compatible stream: " + reason, Uncertain: true}
 	}
 	if chunk.ID != "" {
 		if s.id != "" && s.id != chunk.ID {
-			return invalid()
+			return invalid("response id changed")
 		}
 		s.id = chunk.ID
 	}
@@ -476,34 +478,50 @@ func (s *streamState) accept(chunk chatChunk) error {
 		s.usage = chunk.Usage
 	}
 	if len(chunk.Choices) > 1 {
-		return invalid()
+		return invalid("multiple choices")
 	}
 	for _, choice := range chunk.Choices {
-		if choice.Index != 0 || s.finishReason != "" {
-			return invalid()
+		if choice.Index != 0 {
+			return invalid("choice index " + strconv.Itoa(choice.Index))
+		}
+		empty := choice.Delta.Content == "" && choice.Delta.Reasoning == "" && len(choice.Delta.ToolCalls) == 0
+		if s.finishReason != "" {
+			if empty && (choice.FinishReason == "" || choice.FinishReason == s.finishReason) {
+				continue
+			}
+			return invalid("content after finish")
 		}
 		for _, delta := range choice.Delta.ToolCalls {
-			if delta.Index < 0 || delta.Index >= 64 || (delta.Type != "" && delta.Type != "function") {
-				return invalid()
+			if delta.Index < 0 || delta.Index >= 64 {
+				return invalid("tool call index " + strconv.Itoa(delta.Index))
 			}
-			for len(s.calls) <= delta.Index {
-				s.calls = append(s.calls, &callState{})
+			if delta.Type != "" && delta.Type != "function" {
+				return invalid("tool call type " + delta.Type)
 			}
-			call := s.calls[delta.Index]
-			if delta.ID != "" {
-				if call.ID != "" && call.ID != delta.ID {
-					return invalid()
+			if s.slots == nil {
+				s.slots = map[int]int{}
+			}
+			pos, ok := s.slots[delta.Index]
+			if !ok || delta.ID != "" && s.calls[pos].ID != "" && s.calls[pos].ID != delta.ID {
+				if len(s.calls) >= 64 {
+					return invalid("too many tool calls")
 				}
+				s.calls = append(s.calls, &callState{})
+				pos = len(s.calls) - 1
+				s.slots[delta.Index] = pos
+			}
+			call := s.calls[pos]
+			if delta.ID != "" {
 				call.ID = delta.ID
 			}
 			if delta.Function.Name != "" {
 				if call.Name != "" && call.Name != delta.Function.Name {
-					return invalid()
+					return invalid("tool call name changed")
 				}
 				call.Name = delta.Function.Name
 			}
 			if call.Arguments.Len()+len(delta.Function.Arguments) > 256<<10 {
-				return invalid()
+				return invalid("tool call arguments too large")
 			}
 			call.Arguments.WriteString(delta.Function.Arguments)
 		}

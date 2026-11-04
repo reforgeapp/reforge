@@ -87,6 +87,28 @@ func TestChatStreamToolsUsageAndContinuation(t *testing.T) {
 	}
 }
 
+func TestStreamAcceptsSharedToolIndexAndTrailingFinish(t *testing.T) {
+	stream := strings.Join([]string{
+		`data: {"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-a","type":"function","function":{"name":"lookup","arguments":"{\"key\":"}}]},"finish_reason":null}]}`,
+		`data: {"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a\"}"}}]},"finish_reason":null}]}`,
+		`data: {"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-b","type":"function","function":{"name":"lookup","arguments":"{\"key\":\"b\"}"}}]},"finish_reason":null}]}`,
+		`data: {"id":"x","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: {"id":"x","choices":[{"index":0,"delta":{"content":""},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":5,"total_tokens":10}}`,
+		`data: [DONE]`,
+	}, "\n\n")
+	provider := fixtureProvider(t, &fixtureClient{responses: []*http.Response{fixtureResponse(http.StatusOK, stream)}})
+	var calls []model.ToolCall
+	err := provider.StreamTurn(context.Background(), model.TurnRequest{Messages: []model.Message{{Role: "user", Text: "x"}}, Tools: []model.Tool{{Name: "lookup", Schema: []byte(`{"type":"object"}`)}}, MaxOutputTokens: 32}, func(e model.Event) error {
+		if e.Type == "tool_call" {
+			calls = append(calls, *e.ToolCall)
+		}
+		return nil
+	})
+	if err != nil || len(calls) != 2 || calls[0].ID != "call-a" || string(calls[0].Arguments) != `{"key":"a"}` || calls[1].ID != "call-b" {
+		t.Fatalf("calls=%+v err=%v", calls, err)
+	}
+}
+
 func TestMalformedIncompleteAndEmptyTools(t *testing.T) {
 	client := &fixtureClient{responses: []*http.Response{fixtureResponse(http.StatusOK, `data: {"id":"chat-1","choices":[{"delta":{"content":"partial"},"finish_reason":"stop"}]}`+"\n")}}
 	provider := fixtureProvider(t, client)
