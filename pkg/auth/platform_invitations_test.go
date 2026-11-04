@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/reforgeapp/reforge/pkg/domain"
 	"github.com/reforgeapp/reforge/pkg/store"
 )
@@ -54,7 +55,7 @@ func TestPlatformInvitationCreatesOrganisationOnce(t *testing.T) {
 	if _, err = CreatePlatformInvitation(ctx, staff, acme, "not an email", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid email accepted: %v", err)
 	}
-	token, err := CreatePlatformInvitation(ctx, staff, acme, "Owner@Example.com", "")
+	token, err := CreatePlatformInvitation(ctx, staff, acme, "Owner@localhost", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,16 @@ func TestPlatformInvitationCreatesOrganisationOnce(t *testing.T) {
 		t.Fatalf("self-hosted edition redeemed a platform invitation: %v", err)
 	}
 	identity.cfg.Edition = "hosted"
+	wrongEmailSession := session
+	wrongEmailSession.User.Email = "other@example.com"
+	if _, err = identity.RedeemPlatformInvitation(ctx, wrongEmailSession, token, "request-wrong-email"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("mismatched email redeemed a platform invitation: %v", err)
+	}
+	orgOIDCSession := session
+	orgOIDCSession.OrganizationID = domain.NewID()
+	if _, err = identity.RedeemPlatformInvitation(ctx, orgOIDCSession, token, "request-org-oidc"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("org-OIDC session redeemed a platform invitation: %v", err)
+	}
 	org, err := identity.RedeemPlatformInvitation(ctx, session, token, "request-redeem")
 	if err != nil || org.Name != acme {
 		t.Fatalf("redeem: %+v %v", org, err)
@@ -69,7 +80,7 @@ func TestPlatformInvitationCreatesOrganisationOnce(t *testing.T) {
 	if _, err = identity.RedeemPlatformInvitation(ctx, session, token, "request-reuse"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("invitation reused: %v", err)
 	}
-	if _, err = CreatePlatformInvitation(ctx, staff, strings.ToLower(acme), "owner@example.com", ""); !errors.Is(err, ErrConflict) {
+	if _, err = CreatePlatformInvitation(ctx, staff, strings.ToLower(acme), "owner@localhost", ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("accepted invitation re-issued: %v", err)
 	}
 	first, err := CreatePlatformInvitation(ctx, staff, globex, "lead@example.com", "")
@@ -114,12 +125,31 @@ func TestPlatformInvitationCreatesOrganisationOnce(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Role != "maintainer" {
 		t.Fatalf("member invitations: %+v %v", listed, err)
 	}
-	joined, err := identity.RedeemPlatformInvitation(ctx, session, memberToken, "request-join")
+	var colleagueID string
+	if err = db.Identity(ctx, "", func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO users(id,issuer,subject,name,email) VALUES($1,'reforge:test','colleague','Colleague','colleague@example.com') RETURNING id::text`, domain.NewID()).Scan(&colleagueID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	colleagueSession := Session{ID: domain.NewID(), User: User{ID: colleagueID, Name: "Colleague", Email: "colleague@example.com"}}
+	if err = db.Identity(ctx, colleagueID, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `INSERT INTO sessions(id,user_id,token_hash,csrf_token,expires_at) VALUES($1,$2,$3,'csrf',now()+interval '1 hour')`, colleagueSession.ID, colleagueID, digest(randomToken()))
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	joined, err := identity.RedeemPlatformInvitation(ctx, colleagueSession, memberToken, "request-join")
 	if err != nil || joined.ID != org.ID {
 		t.Fatalf("member join: %+v %v", joined, err)
 	}
+	var allRepos bool
+	if err = db.Tenant(ctx, org.ID, colleagueID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT all_repositories FROM memberships WHERE org_id=$1 AND user_id=$2`, org.ID, colleagueID).Scan(&allRepos)
+	}); err != nil || allRepos {
+		t.Fatalf("non-owner member got all_repositories=%v err=%v", allRepos, err)
+	}
 	slug := "t" + string(domain.NewID())[:8]
-	slugToken, err := CreatePlatformInvitation(ctx, staff, "Initech "+slug, "boss@example.com", slug)
+	slugToken, err := CreatePlatformInvitation(ctx, staff, "Initech "+slug, "owner@localhost", slug)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +185,7 @@ func TestPlatformInvitationCreatesOrganisationOnce(t *testing.T) {
 	}
 	for _, tenant := range tenants {
 		if tenant.ID == org.ID {
-			if tenant.Name != acme || tenant.Members != 1 {
+			if tenant.Name != acme || tenant.Members != 2 {
 				t.Fatalf("tenant %+v", tenant)
 			}
 			return

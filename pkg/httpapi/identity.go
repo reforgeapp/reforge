@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -44,6 +46,10 @@ func (s *Server) RegisterIdentity(service *auth.Service) {
 			loginFailure(c, len(orgIDs) > 0, err)
 			return
 		}
+		if location == "/" && service.Join(c.Request) != "" {
+			c.Redirect(http.StatusFound, "/join")
+			return
+		}
 		c.Redirect(http.StatusFound, location)
 	})
 	s.Router.GET("/auth/callback", func(c *gin.Context) {
@@ -56,7 +62,7 @@ func (s *Server) RegisterIdentity(service *auth.Service) {
 			return
 		}
 		if service.Join(c.Request) != "" {
-			c.Redirect(http.StatusFound, "/auth/join/complete")
+			c.Redirect(http.StatusFound, "/join")
 			return
 		}
 		c.Redirect(http.StatusFound, "/")
@@ -72,23 +78,60 @@ func (s *Server) RegisterIdentity(service *auth.Service) {
 			IdentityFailure(c, auth.ErrInvalid)
 			return
 		}
-		service.SetJoin(c.Writer, token)
-		c.Redirect(http.StatusFound, "/auth/login")
+		c.Redirect(http.StatusFound, "/join#token="+url.QueryEscape(token))
 	})
-	s.Router.GET("/auth/join/complete", s.IdentitySession(), func(c *gin.Context) {
-		token := service.Join(c.Request)
-		service.ClearJoin(c.Writer)
+	s.Router.POST("/auth/join", func(c *gin.Context) {
+		c.Header("Referrer-Policy", "no-referrer")
+		if err := service.CheckInvitationRequest(c.Request); err != nil {
+			IdentityFailure(c, err)
+			return
+		}
+		media, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+		if err != nil || media != "application/x-www-form-urlencoded" || c.Request.URL.RawQuery != "" {
+			IdentityFailure(c, auth.ErrInvalid)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+		if err := c.Request.ParseForm(); err != nil {
+			IdentityFailure(c, auth.ErrInvalid)
+			return
+		}
+		values := c.Request.PostForm["token"]
+		if len(values) != 1 || len(values[0]) != 43 {
+			IdentityFailure(c, auth.ErrInvalid)
+			return
+		}
+		service.SetJoin(c.Writer, values[0])
+		c.JSON(http.StatusOK, gin.H{"authorization_url": "/auth/login"})
+	})
+	s.Router.GET("/auth/join/pending", s.IdentitySession(), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"pending": service.Join(c.Request) != ""})
+	})
+	s.Router.POST("/auth/join/redeem", s.IdentitySession(), func(c *gin.Context) {
+		var input struct {
+			Token string `json:"token"`
+		}
+		if !identityJSON(c, &input) {
+			return
+		}
+		token := input.Token
 		if token == "" {
-			c.Redirect(http.StatusFound, "/")
+			token = service.Join(c.Request)
+		}
+		if len(token) != 43 {
+			IdentityFailure(c, auth.ErrInvalid)
 			return
 		}
 		session, _ := SessionFromContext(c)
 		org, err := service.RedeemPlatformInvitation(c.Request.Context(), session, token, c.GetString("request_id"))
+		if err == nil || errors.Is(err, auth.ErrForbidden) || errors.Is(err, auth.ErrConflict) {
+			service.ClearJoin(c.Writer)
+		}
 		if err != nil {
 			IdentityFailure(c, err)
 			return
 		}
-		c.Redirect(http.StatusFound, "/org/"+org.ID+"/overview")
+		c.JSON(http.StatusOK, gin.H{"org_id": org.ID})
 	})
 	s.Router.GET("/api/v1/session", s.IdentitySession(), func(c *gin.Context) { session, _ := SessionFromContext(c); c.JSON(200, session) })
 	s.Router.GET("/auth/signed-out", func(c *gin.Context) {

@@ -271,11 +271,15 @@ func (s *Service) Callback(ctx context.Context, w http.ResponseWriter, r *http.R
 		return ErrUnauthenticated
 	}
 	var claims struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
+		Name          string `json:"name"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
 	}
 	if err = id.Claims(&claims); err != nil {
 		return ErrUnauthenticated
+	}
+	if !claims.EmailVerified && !(s.cfg.Development && s.cfg.FixtureAuth) {
+		claims.Email = ""
 	}
 	user, err := s.upsertUser(ctx, id.Issuer, id.Subject, claims.Name, claims.Email)
 	if err != nil {

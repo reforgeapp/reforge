@@ -459,5 +459,5 @@ func (s *Service) Invite(ctx context.Context, session auth.Session, org, to, org
 	if !ok {
 		return ErrNotConfigured
 	}
-	return SendInvitation(server, to, orgName, s.publicURL+"/auth/join?token="+token)
+	return SendInvitation(server, to, orgName, s.publicURL+"/join#token="+token)
 }

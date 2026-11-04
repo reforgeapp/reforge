@@ -179,22 +179,29 @@ func (s *Service) RevokeMemberInvitation(ctx context.Context, session Session, o
 
 func (s *Service) RedeemPlatformInvitation(ctx context.Context, session Session, token, requestID string) (domain.Organisation, error) {
 	org := domain.Organisation{Version: 1}
-	if len(token) != 43 {
+	if len(token) != 43 || session.OrganizationID != "" {
 		return org, ErrForbidden
 	}
-	var id, target, slug string
+	sessionEmail, emailOK := normalizeInvitationEmail(session.User.Email)
+	if !emailOK {
+		return org, ErrForbidden
+	}
+	var id, target, slug, inviteEmail string
 	var role domain.Role
 	err := s.db.Identity(ctx, session.User.ID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('reforge.platform_invitation_hash',$1,true)`, digest(token)); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `SELECT id::text,org_name,coalesce(target_org_id::text,''),role,coalesce(slug,'') FROM platform_invitations WHERE token_hash=$1 AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>now()`, digest(token)).Scan(&id, &org.Name, &target, &role, &slug)
+		return tx.QueryRow(ctx, `SELECT id::text,org_name,coalesce(target_org_id::text,''),role,coalesce(slug,''),email FROM platform_invitations WHERE token_hash=$1 AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at>now()`, digest(token)).Scan(&id, &org.Name, &target, &role, &slug, &inviteEmail)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return org, ErrForbidden
 	}
 	if err != nil {
 		return org, err
+	}
+	if inviteEmail != sessionEmail {
+		return org, ErrForbidden
 	}
 	if target == "" && s.cfg.Edition != "hosted" {
 		return org, ErrForbidden
@@ -228,8 +235,13 @@ func (s *Service) RedeemPlatformInvitation(ctx context.Context, session Session,
 		if tag.RowsAffected() != 1 {
 			return ErrForbidden
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO memberships(org_id,user_id,role,all_repositories) VALUES($1,$2,$3,true) ON CONFLICT DO NOTHING`, org.ID, session.User.ID, role); err != nil {
+		allRepositories := target == "" || role == domain.Owner
+		tag, err = tx.Exec(ctx, `INSERT INTO memberships(org_id,user_id,role,all_repositories) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, org.ID, session.User.ID, role, allRepositories)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrConflict
 		}
 		return audit(ctx, tx, org.ID, session.User.ID, action, org.ID, requestID, 1)
 	})

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,12 @@ func TestProductionCookiesAndOrigin(t *testing.T) {
 	request.Host = "reforge.example.attacker.test"
 	if err := service.CheckRequest(request, "token"); err != ErrForbidden {
 		t.Fatal("untrusted Host accepted")
+	}
+	token := strings.Repeat("a", 43)
+	if _, err := service.RedeemPlatformInvitation(request.Context(), Session{OrganizationID: "org-1", User: User{Email: "user@example.com"}}, token, "req-1"); err != ErrForbidden {
+		t.Fatal("org-OIDC session redeemed platform invitation")
+	}
+	if _, err := service.RedeemPlatformInvitation(request.Context(), Session{User: User{Email: ""}}, token, "req-2"); err != ErrForbidden {
+		t.Fatal("unverified/empty email redeemed platform invitation")
 	}
 }

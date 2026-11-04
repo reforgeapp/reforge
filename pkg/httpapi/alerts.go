@@ -42,7 +42,7 @@ func (s *Server) RegisterAlerts(service *alerts.Service) {
 			return
 		}
 		sent := service.Invite(c.Request.Context(), session, c.Param("orgID"), input.Email, orgName, token) == nil
-		c.JSON(201, gin.H{"email_sent": sent, "link": s.Config.PublicURL + "/auth/join?token=" + token})
+		c.JSON(201, gin.H{"email_sent": sent, "link": s.Config.PublicURL + "/join#token=" + token})
 	})
 	invites.DELETE("/:invitationID", func(c *gin.Context) {
 		session, _ := SessionFromContext(c)
