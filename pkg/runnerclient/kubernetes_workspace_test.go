@@ -145,7 +145,7 @@ func TestKubernetesDependencyUpdaterUsesPinnedToolchainAndRegistryLease(t *testi
 	if string(updated["go.mod"]) == string(files["go.mod"]) || runtime.requests[0].Image != "sha256:go-image" || runtime.requests[0].Egress != "registry" || runtime.requests[0].Dependencies != "" {
 		t.Fatalf("updated=%q request=%+v", updated["go.mod"], runtime.requests)
 	}
-	if len(runtime.commands) != 1 || runtime.commands[0].NetworkProfile != "egress" || strings.Contains(strings.Join(runtime.commands[0].Args, " "), "/opt/reforge/tool egress") || !strings.Contains(strings.Join(runtime.commands[0].Args, " "), "go get example.test/lib@v1.2.3") {
+	if len(runtime.commands) != 2 || !strings.HasSuffix(strings.Join(runtime.commands[1].Args, " "), "go mod tidy") || runtime.commands[0].NetworkProfile != "egress" || strings.Contains(strings.Join(runtime.commands[0].Args, " "), "/opt/reforge/tool egress") || !strings.Contains(strings.Join(runtime.commands[0].Args, " "), "go get example.test/lib@v1.2.3") {
 		t.Fatalf("Kubernetes update command=%+v", runtime.commands)
 	}
 	if len(runtime.destroyed) != 1 {

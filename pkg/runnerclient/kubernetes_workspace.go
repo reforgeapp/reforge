@@ -218,6 +218,11 @@ func (u updater) updateKubernetes(ctx context.Context, files map[string][]byte, 
 		}
 		return nil, fmt.Errorf("%s exited %d: %s", update.Ecosystem, result.ExitCode, tail)
 	}
+	if update.Ecosystem != "npm" {
+		if _, err = u.runtime.ExecuteBoundedCommand(ctx, workspace, sandbox.Command{Args: tidy(args), Directory: path.Clean(update.Directory), Timeout: 5 * time.Minute, MaxOutputBytes: 64 << 10, NetworkProfile: "egress"}); err != nil {
+			return nil, err
+		}
+	}
 	out := map[string][]byte{}
 	for _, name := range paths {
 		artifact, err := u.runtime.CollectArtifact(ctx, workspace, name)

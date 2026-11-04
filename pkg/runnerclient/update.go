@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -118,6 +119,11 @@ func (u updater) update(ctx context.Context, files map[string][]byte, d repair.D
 		}
 		return nil, fmt.Errorf("%s exited %d: %s", d.Ecosystem, result.ExitCode, tail)
 	}
+	if d.Ecosystem != "npm" {
+		if _, err = u.runtime.ExecuteBoundedCommand(ctx, workspace, sandbox.Command{Args: append([]string{"/opt/reforge/tool", "egress"}, tidy(args)...), Directory: path.Clean(d.Directory), Timeout: 5 * time.Minute, MaxOutputBytes: 64 << 10, NetworkProfile: "egress"}); err != nil {
+			return nil, err
+		}
+	}
 	out := map[string][]byte{}
 	for _, name := range paths {
 		if artifact, err := u.runtime.CollectArtifact(ctx, workspace, name); err == nil {
@@ -125,6 +131,10 @@ func (u updater) update(ctx context.Context, files map[string][]byte, d repair.D
 		}
 	}
 	return out, nil
+}
+
+func tidy(get []string) []string {
+	return append(slices.Clone(get[:len(get)-2]), "mod", "tidy")
 }
 
 func goVersion(version string) string {
