@@ -809,11 +809,11 @@ func (s *Service) rebase(ctx context.Context, org string, sessions ...auth.Sessi
 	for _, entry := range waiting {
 		f := entry.finding
 		c := candidate{finding: f.ID, version: f.Version}
-		if entry.runs >= maxRebases {
-			err = errors.Join(err, s.record(ctx, org, c, "", "retry", rebaseExhausted, time.Second))
+		if f.Evidence.Change == nil {
 			continue
 		}
-		if f.Evidence.Change == nil {
+		if entry.runs >= maxRebases {
+			err = errors.Join(err, s.repairs.RecreateBotChange(ctx, org, f.Evidence.ConnectionID, *f.Evidence.Change), s.record(ctx, org, c, "", "retry", rebaseExhausted, time.Second))
 			continue
 		}
 		refresh := func() error { return s.repairs.RefreshBotChange(ctx, org, f.Evidence.ConnectionID, *f.Evidence.Change) }
