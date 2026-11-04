@@ -317,6 +317,10 @@ func Run(ctx context.Context, cfg config.Config, setup func(*App) error) error {
 	artifactDone := make(chan struct{})
 	go func() { defer close(artifactDone); artifacts.Run(artifactContext) }()
 	defer func() { stopArtifacts(); <-artifactDone }()
+	retentionContext, stopRetention := context.WithCancel(ctx)
+	retentionDone := make(chan struct{})
+	go func() { defer close(retentionDone); runRetention(retentionContext, db, workflows) }()
+	defer func() { stopRetention(); <-retentionDone }()
 	srv := &http.Server{Addr: cfg.Address, Handler: app.Router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	closing := make(chan struct{})
 	app.Closing = closing
