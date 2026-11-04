@@ -197,3 +197,34 @@ func TestKubernetesMixedStackSelectsCommandToolchain(t *testing.T) {
 		})
 	}
 }
+
+func TestKubernetesRegenerateBootstrapsDepsAndRunsScriptOffline(t *testing.T) {
+	files := map[string][]byte{
+		"go.mod":            []byte("module example.test/app\n"),
+		"scripts/gen.sh":    []byte("#!/bin/sh\necho ok\n"),
+		"generated/out.txt": []byte("old\n"),
+	}
+	cfg := kubernetesRuntimeConfig()
+	cfg.Kubernetes.Toolchains["maintenance"] = "sha256:maint-image"
+	runtime := &recordingSandboxRuntime{
+		result:    sandbox.CommandResult{ExitCode: 0, Output: []byte("generated/out.txt\n")},
+		artifacts: map[string][]byte{"generated/out.txt": []byte("new\n")},
+	}
+	request := sandbox.WorkspaceRequest{JobID: "job", AttemptID: "attempt", CommitSHA: strings.Repeat("a", 40), Timeout: time.Minute}
+	out, err := (updater{cfg: cfg, runtime: runtime, request: request, target: files}).regenerate(context.Background(), files, repair.Regeneration{Script: "scripts/gen.sh", Outputs: []string{"generated/out.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out["generated/out.txt"]) != "new\n" {
+		t.Fatalf("unexpected output: %q", out["generated/out.txt"])
+	}
+	if len(runtime.commands) != 3 {
+		t.Fatalf("expected bootstrap + script + listing commands, got %d: %+v", len(runtime.commands), runtime.commands)
+	}
+	if runtime.commands[0].NetworkProfile != "egress" || !strings.Contains(strings.Join(runtime.commands[0].Args, " "), "go mod download") {
+		t.Fatalf("first command must bootstrap deps with egress: %+v", runtime.commands[0])
+	}
+	if runtime.commands[1].NetworkProfile != "none" || runtime.commands[1].Args[0] != "/bin/sh" || runtime.commands[1].Args[1] != "scripts/gen.sh" {
+		t.Fatalf("regenerate script must run offline with NetworkProfile=none: %+v", runtime.commands[1])
+	}
+}

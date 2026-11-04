@@ -584,7 +584,11 @@ func makePodBody(spec PodSpec) map[string]any {
 	}
 	volumes := []map[string]any{{"name": "workspace", "emptyDir": map[string]string{"sizeLimit": strconv.FormatInt(spec.WorkspaceEmptyDirBytes, 10)}}, {"name": "tmp", "emptyDir": map[string]string{"sizeLimit": strconv.FormatInt(spec.TempEmptyDirBytes, 10)}}}
 	if spec.CacheClaim != "" {
-		container["volumeMounts"] = append(container["volumeMounts"].([]map[string]any), map[string]any{"name": "cache", "mountPath": "/cache"})
+		mount := map[string]any{"name": "cache", "mountPath": "/cache"}
+		if spec.CacheSubPath != "" {
+			mount["subPath"] = spec.CacheSubPath
+		}
+		container["volumeMounts"] = append(container["volumeMounts"].([]map[string]any), mount)
 		volumes = append(volumes, map[string]any{"name": "cache", "persistentVolumeClaim": map[string]string{"claimName": spec.CacheClaim}})
 	}
 	podSpec := map[string]any{

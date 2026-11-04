@@ -46,7 +46,13 @@ func TestProxyAllowsOnlyPublicRegistryTunnels(t *testing.T) {
 	if code := status("CONNECT registry.npmjs.org:443 HTTP/1.1\r\nHost: registry.npmjs.org:443\r\n\r\n"); code != 200 || !strings.HasPrefix(dialed, "104.16.0.35:443") {
 		t.Fatalf("registry tunnel code=%d dialed=%s", code, dialed)
 	}
+	for _, host := range Registries {
+		if host == "storage.googleapis.com" {
+			t.Fatal("storage.googleapis.com must not be in Registries")
+		}
+	}
 	for _, request := range []string{
+		"CONNECT storage.googleapis.com:443 HTTP/1.1\r\nHost: storage.googleapis.com:443\r\n\r\n",
 		"CONNECT evil.example:443 HTTP/1.1\r\nHost: evil.example:443\r\n\r\n",
 		"CONNECT localhost:443 HTTP/1.1\r\nHost: localhost:443\r\n\r\n",
 		"CONNECT registry.npmjs.org:22 HTTP/1.1\r\nHost: registry.npmjs.org:22\r\n\r\n",

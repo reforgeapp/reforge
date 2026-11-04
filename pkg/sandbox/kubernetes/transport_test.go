@@ -415,10 +415,14 @@ func TestHTTPPodClientEnsureClaimCreatesOnlyMissingClaims(t *testing.T) {
 	if other := (Cache{Bytes: 1 << 30}).claim("org-2"); other.Name == claim.Name {
 		t.Fatal("tenants share a cache claim")
 	}
-	body := makePodBody(PodSpec{CacheClaim: claim.Name})
+	body := makePodBody(PodSpec{CacheClaim: claim.Name, CacheSubPath: "0123456789abcdef01234567"})
 	volumes := body["spec"].(map[string]any)["volumes"].([]map[string]any)
 	if volumes[len(volumes)-1]["persistentVolumeClaim"].(map[string]string)["claimName"] != claim.Name {
 		t.Fatalf("cache volume missing: %#v", volumes)
+	}
+	mounts := body["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["volumeMounts"].([]map[string]any)
+	if mounts[len(mounts)-1]["subPath"] != "0123456789abcdef01234567" {
+		t.Fatalf("cache subPath missing: %#v", mounts)
 	}
 	if body["spec"].(map[string]any)["securityContext"].(map[string]any)["fsGroupChangePolicy"] != "OnRootMismatch" {
 		t.Fatal("cache ownership would be rewritten on every mount")

@@ -20,6 +20,8 @@ type commandPreparer struct {
 	cfg     sandbox.RuntimeConfig
 	runtime sandbox.SandboxRuntime
 	org     string
+	repo    string
+	trust   string
 	image   string
 	fetch   func(context.Context, sandbox.WorkspaceRequest) (sandbox.Snapshot, error)
 }

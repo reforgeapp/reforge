@@ -15,7 +15,7 @@ import (
 	"github.com/reforgeapp/reforge/pkg/network"
 )
 
-var Registries = []string{"registry.npmjs.org", "proxy.golang.org", "sum.golang.org", "storage.googleapis.com"}
+var Registries = []string{"registry.npmjs.org", "proxy.golang.org", "sum.golang.org"}
 
 type Proxy struct {
 	listener net.Listener

@@ -18,6 +18,9 @@ func (p commandPreparer) prepareKubernetes(ctx context.Context, request sandbox.
 	}
 	request.Image = p.kubernetesImage(request.Image, path.Base(command.Args[0]))
 	request.Cache = p.org
+	if p.repo != "" || p.trust != "" {
+		request.Cache = p.org + "/" + p.repo + ":" + p.trust
+	}
 	if request.Image == "" {
 		return sandbox.Workspace{}, sandbox.ErrUnavailable
 	}
@@ -132,6 +135,28 @@ func goModuleDirectories(snapshot sandbox.Snapshot) []string {
 	}
 	sort.Strings(modules)
 	return modules
+}
+
+func npmLockfileDirectories(snapshot sandbox.Snapshot) []string {
+	present := make(map[string]bool, len(snapshot.Files))
+	for _, file := range snapshot.Files {
+		present[path.Clean(file.Path)] = true
+	}
+	dirs := make([]string, 0)
+	for name := range present {
+		if path.Base(name) != "package-lock.json" {
+			continue
+		}
+		dir := path.Dir(name)
+		if dir == "." {
+			dir = ""
+		}
+		if present[path.Join(dir, "package.json")] {
+			dirs = append(dirs, dir)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
 }
 
 func (u updater) updateKubernetes(ctx context.Context, files map[string][]byte, update repair.DependencyUpdate, paths []string) (map[string][]byte, error) {

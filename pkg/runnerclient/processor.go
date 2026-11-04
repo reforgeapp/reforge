@@ -150,14 +150,14 @@ func RepairProcessorWithCloser(config sandbox.RuntimeConfig) (Processor, func() 
 		if err != nil {
 			return failed, err
 		}
-		deps := updater{cfg: cfg, runtime: runtime, request: sandbox.WorkspaceRequest{JobID: j.Lease.JobID, AttemptID: j.Lease.AttemptID, CommitSHA: execution.Plan.TargetSHA, Trust: trust, Cache: j.Lease.OrgID}, target: targetFiles}
+		deps := updater{cfg: cfg, runtime: runtime, request: sandbox.WorkspaceRequest{JobID: j.Lease.JobID, AttemptID: j.Lease.AttemptID, CommitSHA: execution.Plan.TargetSHA, Trust: trust, Cache: j.Lease.OrgID + "/" + j.Lease.RepositoryID + ":" + trust}, target: targetFiles}
 		engine := repair.Engine{RequireReproduction: repair.RequiresReproduction(run.Context.Finding), Restore: run.Checkpoint, AllowObsolete: repair.ConflictFinding(run.Context.Finding), ReviewFinding: run.Context.Finding.Source == "repository_review", SaveCheckpoint: func(ctx context.Context, checkpoint repair.Checkpoint) error {
 			err := c.RepairCheckpoint(ctx, j, checkpoint)
 			if err == nil && (run.Checkpoint == nil || checkpoint.Turns > run.Checkpoint.Turns) {
 				progressed = true
 			}
 			return err
-		}, PrepareWorkspace: commandPreparer{cfg: cfg, runtime: runtime, org: j.Lease.OrgID, fetch: fetch, image: image}.prepare, Dependencies: dependencies, CILogs: execution.CILogs, PriorFeedback: execution.PriorFeedback, Goal: repair.Goal(execution.Finding) + repair.Instructions(execution.Request.Instructions), OpenFixes: execution.OpenFixes, RecentMerges: execution.RecentMerges, OpenFixFiles: execution.OpenFixFiles, UpdateDependency: deps.update, Regenerate: deps.regenerate, Runtime: runtime, JobID: j.Lease.JobID, AttemptID: j.Lease.AttemptID, Trust: trust, Model: execution.Model, MaxOutputTokens: execution.MaxOutputTokens, TurnTimeout: time.Duration(execution.TurnTimeoutMS) * time.Millisecond, Turn: func(ctx context.Context, in model.Turn) (model.TurnResult, error) { return c.ModelTurn(ctx, j, in) }, Artifact: func(ctx context.Context, name string, data []byte) (string, string, error) {
+		}, PrepareWorkspace: commandPreparer{cfg: cfg, runtime: runtime, org: j.Lease.OrgID, repo: j.Lease.RepositoryID, trust: trust, fetch: fetch, image: image}.prepare, Dependencies: dependencies, CILogs: execution.CILogs, PriorFeedback: execution.PriorFeedback, Goal: repair.Goal(execution.Finding) + repair.Instructions(execution.Request.Instructions), OpenFixes: execution.OpenFixes, RecentMerges: execution.RecentMerges, OpenFixFiles: execution.OpenFixFiles, UpdateDependency: deps.update, Regenerate: deps.regenerate, Runtime: runtime, JobID: j.Lease.JobID, AttemptID: j.Lease.AttemptID, Trust: trust, Model: execution.Model, MaxOutputTokens: execution.MaxOutputTokens, TurnTimeout: time.Duration(execution.TurnTimeoutMS) * time.Millisecond, Turn: func(ctx context.Context, in model.Turn) (model.TurnResult, error) { return c.ModelTurn(ctx, j, in) }, Artifact: func(ctx context.Context, name string, data []byte) (string, string, error) {
 			media := artifact.EvidenceMedia(name)
 			if media == "text/plain" {
 				data = artifact.SanitizeTextLog(data)

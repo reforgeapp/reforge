@@ -524,7 +524,21 @@ func TestRuntimeMountsTenantCache(t *testing.T) {
 	if _, err := runtime.PreparePinnedWorkspace(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.claims) != 1 || client.spec.CacheClaim != client.claims[0].Name || !contains(client.spec.Environment, "GOCACHE=/cache/go-build") || !contains(client.spec.Environment, "GOMODCACHE=/cache/gomod") {
+	if len(client.claims) != 1 || client.spec.CacheClaim != client.claims[0].Name || !contains(client.spec.Environment, "GOCACHE=/tmp/go-build") || !contains(client.spec.Environment, "GOMODCACHE=/cache/gomod") {
 		t.Fatalf("claims=%+v spec=%+v", client.claims, client.spec)
+	}
+	repoOne := testRequest()
+	repoOne.Cache = "org-1/repo-1:untrusted"
+	if _, err := runtime.PreparePinnedWorkspace(context.Background(), repoOne); err != nil {
+		t.Fatal(err)
+	}
+	subOne := client.spec.CacheSubPath
+	repoTwo := testRequest()
+	repoTwo.Cache = "org-1/repo-2:untrusted"
+	if _, err := runtime.PreparePinnedWorkspace(context.Background(), repoTwo); err != nil {
+		t.Fatal(err)
+	}
+	if subOne == "" || client.spec.CacheSubPath == "" || subOne == client.spec.CacheSubPath || len(client.claims) != 3 || client.claims[0].Name != client.claims[1].Name || client.claims[1].Name != client.claims[2].Name {
+		t.Fatalf("expected isolated subPaths on shared org PVC: claims=%+v subOne=%q subTwo=%q", client.claims, subOne, client.spec.CacheSubPath)
 	}
 }

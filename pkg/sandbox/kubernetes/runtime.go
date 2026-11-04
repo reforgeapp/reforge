@@ -26,6 +26,7 @@ var labelValue = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0
 var namespaceValue = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var secretNameValue = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?)*$`)
 var shaValue = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var subPathValue = regexp.MustCompile(`^[0-9a-f]{24}$`)
 var imageDigest = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$`)
 
 type PodRef struct {
@@ -80,6 +81,7 @@ type PodSpec struct {
 	HostIPC                      bool
 	HostPaths                    []string
 	CacheClaim                   string
+	CacheSubPath                 string
 	WorkspaceEmptyDirBytes       int64
 	TempEmptyDirBytes            int64
 	NetworkProfile               string
@@ -114,6 +116,16 @@ type Cache struct {
 func (c Cache) claim(key string) Claim {
 	digest := sha256.Sum256([]byte(key))
 	return Claim{Name: "rf-cache-" + hex.EncodeToString(digest[:12]), StorageClass: c.StorageClass, AccessMode: c.AccessMode, Bytes: c.Bytes}
+}
+
+func (c Cache) mount(key string) (Claim, string) {
+	orgKey, subKey, hasSub := strings.Cut(key, "/")
+	claim := c.claim(orgKey)
+	if !hasSub || subKey == "" {
+		return claim, ""
+	}
+	digest := sha256.Sum256([]byte(subKey))
+	return claim, hex.EncodeToString(digest[:12])
 }
 
 type BootstrapLease interface {
@@ -284,8 +296,9 @@ func (r *Runtime) PreparePinnedWorkspace(ctx context.Context, in sandbox.Workspa
 	}
 	moduleCache, cacheRoot := "/tmp/gomod", "/tmp/.cache"
 	var claim Claim
+	var cacheSubPath string
 	if r.config.Cache.Bytes > 0 && in.Cache != "" {
-		claim = r.config.Cache.claim(in.Cache)
+		claim, cacheSubPath = r.config.Cache.mount(in.Cache)
 		if err = r.config.Client.EnsureClaim(prepareCtx, claim); err != nil {
 			return sandbox.Workspace{}, errors.Join(err, cleanupLease())
 		}
@@ -306,7 +319,7 @@ func (r *Runtime) PreparePinnedWorkspace(ctx context.Context, in sandbox.Workspa
 			"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
 			"HOME=/tmp",
 			"TMPDIR=/tmp",
-			"GOCACHE=" + cacheRoot + "/go-build",
+			"GOCACHE=/tmp/go-build",
 			"GOMODCACHE=" + moduleCache,
 			"npm_config_cache=" + cacheRoot + "/npm",
 			"PIP_CACHE_DIR=" + cacheRoot + "/pip",
@@ -335,6 +348,7 @@ func (r *Runtime) PreparePinnedWorkspace(ctx context.Context, in sandbox.Workspa
 		RestartPolicy:          "Never",
 		Bootstrap:              refs,
 		CacheClaim:             claim.Name,
+		CacheSubPath:           cacheSubPath,
 	}
 	if err = validPodSpec(spec); err != nil {
 		return sandbox.Workspace{}, errors.Join(err, cleanupLease())
@@ -737,6 +751,9 @@ func (r *Runtime) endEgress(ctx context.Context, state *workspaceState) error {
 func validPodSpec(spec PodSpec) error {
 	networkOK := spec.NetworkProfile == "none" || spec.NetworkProfile == "agent" && spec.Labels["app.kubernetes.io/name"] == "reforge-agent" && spec.CacheClaim != "" && len(spec.Labels["reforge.io/account-key"]) == 32
 	if spec.CacheClaim != "" && (!strings.HasPrefix(spec.CacheClaim, "rf-cache-") || len(spec.CacheClaim) > 63) {
+		return ErrBoundary
+	}
+	if spec.CacheSubPath != "" && (spec.CacheClaim == "" || !subPathValue.MatchString(spec.CacheSubPath)) {
 		return ErrBoundary
 	}
 	if !namespaceValue.MatchString(spec.Ref.Namespace) || len(spec.Ref.Name) > 63 || !strings.HasPrefix(spec.Ref.Name, "rf-ws-") || !validImageRef(spec.Image) || !validPullSecrets(spec.ImagePullSecrets) || spec.RunAsUser != 65532 || !spec.RunAsNonRoot || spec.RunAsGroup != 65532 || spec.FSGroup != 65532 || spec.AllowPrivilegeEscalation || !spec.ReadOnlyRootFilesystem || !slicesEqual(spec.DropCapabilities, []string{"ALL"}) || spec.SeccompProfile != "RuntimeDefault" || spec.AutomountServiceAccountToken || spec.HostNetwork || spec.HostPID || spec.HostIPC || len(spec.HostPaths) != 0 || spec.WorkspaceEmptyDirBytes <= 0 || spec.TempEmptyDirBytes <= 0 || spec.ActiveDeadlineSeconds <= 0 || spec.RestartPolicy != "Never" || !networkOK || spec.Resources.MemoryBytes <= 0 || spec.Resources.CPUs <= 0 || spec.Resources.DiskBytes <= 0 {
