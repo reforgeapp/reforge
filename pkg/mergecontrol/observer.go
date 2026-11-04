@@ -75,7 +75,7 @@ func (s *Service) Observe(ctx context.Context, org, id string) (Operation, error
 		if current.Version != out.Version {
 			return auth.ErrConflict
 		}
-		state, reason := observedState(*result.Merge, gate)
+		state, reason := resolveObservedState(current, *result.Merge, gate, time.Now())
 		queueID := current.NativeQueueID
 		if state == "queued" {
 			if queueID == "" {
@@ -83,9 +83,6 @@ func (s *Service) Observe(ctx context.Context, org, id string) (Operation, error
 			} else if queueID != result.Merge.NativeID {
 				state, reason = "reconciling", "Native queue admission changed; fresh authorization is required"
 			}
-		}
-		if current.State == "requested" && state == "reconciling" {
-			state, reason = "blocked", "Controller stopped before dispatch; create a fresh merge preview"
 		}
 		if current.CancelRequested && state == "merged" {
 			reason = "Cancellation lost the race; canonical native merge observed"

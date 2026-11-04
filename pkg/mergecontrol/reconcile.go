@@ -74,10 +74,7 @@ func (s *Service) Reconcile(ctx context.Context, session auth.Session, org, id s
 		if current.Version != expected {
 			return auth.ErrConflict
 		}
-		state, reason := observedState(*result.Merge, gate)
-		if current.State == "requested" && state == "reconciling" {
-			state, reason = "blocked", "Controller stopped before dispatch; create a fresh merge preview"
-		}
+		state, reason := resolveObservedState(current, *result.Merge, gate, time.Now())
 		if current.CancelRequested && state == "merged" {
 			reason = "Cancellation lost the race; canonical native merge observed"
 		}

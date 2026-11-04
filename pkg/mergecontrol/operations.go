@@ -346,3 +346,17 @@ func observedState(result forge.MergeResult, gate Gate) (string, string) {
 	}
 	return "reconciling", "Native completion is not yet authoritative"
 }
+
+func resolveObservedState(current Operation, result forge.MergeResult, gate Gate, now time.Time) (string, string) {
+	state, reason := observedState(result, gate)
+	if current.State == "requested" && state == "reconciling" {
+		return "blocked", "Controller stopped before dispatch; create a fresh merge preview"
+	}
+	if state == "reconciling" && current.State == "reconciling" && !gate.Snapshot.Rules.RequireQueue && current.NativeQueueID == "" && result.State == "open" && !now.Before(current.UpdatedAt.Add(2*time.Minute)) {
+		if current.CancelRequested {
+			return "cancelled", "Cancellation confirmed; change remains open without merge"
+		}
+		return "blocked", "Native merge did not complete; change remains open"
+	}
+	return state, reason
+}
