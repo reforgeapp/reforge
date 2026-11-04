@@ -357,7 +357,7 @@ func Evaluate(r Resolved, in Input) Result {
 	if in.Action == Read {
 		return out
 	}
-	if len(in.Paths) > 200 || len(in.Evidence) > 256 || len(r.Layers) > 202 {
+	if len(in.Paths) > 1000 || len(in.Evidence) > 256 || len(r.Layers) > 202 {
 		block("deny", "input", "evaluation exceeds input limit")
 		return out
 	}

@@ -210,7 +210,7 @@ func TestGlobRepeatedWildcardsAreBounded(t *testing.T) {
 	}
 	r := Resolve(baseLayers(), "repo", "", false)
 	in := trustedInput(r, Publish)
-	in.Paths = make([]string, 201)
+	in.Paths = make([]string, 1001)
 	if got := Evaluate(r, in); got.Outcome != "deny" {
 		t.Fatal("oversized candidate input accepted")
 	}
