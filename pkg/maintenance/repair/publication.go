@@ -601,24 +601,6 @@ func (s *Service) RefreshBotChange(ctx context.Context, org, connection string, 
 	return err
 }
 
-func (s *Service) RecreateBotChange(ctx context.Context, org, connection string, change forge.Change) error {
-	w, ok := s.reader.(writer)
-	if !ok {
-		return privateconnector.ErrUnsupported
-	}
-	if !forge.BotBranch(change.HeadBranch) {
-		return auth.ErrInvalid
-	}
-	op := privateconnector.Operation{ID: domain.NewID(), Kind: privateconnector.ForgeCommentChange, Comment: &forge.CommentChangeRequest{Repository: change.Repository, ChangeID: change.ID, HeadSHA: change.HeadSHA, Comment: "@dependabot recreate"}}
-	_, err := w.Write(ctx, org, connection, op, func(ctx context.Context, tx pgx.Tx, c connections.Connection) (string, error) {
-		if c.ID != connection {
-			return "", auth.ErrConflict
-		}
-		return op.ID, nil
-	}, func(context.Context, pgx.Tx, connections.Connection) error { return nil })
-	return err
-}
-
 func (s *Service) CISuperset(ctx context.Context, org, task string) (string, error) {
 	var r Run
 	if err := s.db.Tenant(ctx, org, "", func(tx pgx.Tx) error {
