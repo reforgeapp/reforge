@@ -40,6 +40,7 @@ RUN curl -fsSLo /tmp/gvisor.tar.bz2 "https://storage.googleapis.com/gvisor/relea
  && echo "${GVISOR_SHA512}  /tmp/gvisor.tar.bz2" | sha512sum -c - \
  && mkdir -p /out/gvisor \
  && tar -xjf /tmp/gvisor.tar.bz2 -C /out/gvisor runsc gvisor-bin \
+ && rm -f /out/gvisor/gvisor-bin/checkpointgofer /tmp/gvisor.tar.bz2 \
  && chmod -R go-w /out/gvisor
 
 FROM scratch AS workspace-go
