@@ -101,7 +101,7 @@ func (s *Service) CheckPublish(ctx context.Context, tx pgx.Tx, t workflow.Task, 
 	}
 	return nil
 }
-func (s *Service) checkNative(ctx context.Context, credential string, r Run) error {
+func (s *Service) checkNative(ctx context.Context, credential string, r Run, staged bool) error {
 	c := r.Context
 	authorize := func(ctx context.Context, tx pgx.Tx, connection connections.Connection) error {
 		if c.ConnectionID != connection.ID || c.ConnectionVersion != connection.Version {
@@ -128,7 +128,7 @@ func (s *Service) checkNative(ctx context.Context, credential string, r Run) err
 	if err != nil {
 		return err
 	}
-	if current.SHA != c.Plan.TargetSHA {
+	if current.SHA != c.Plan.TargetSHA && (!staged || c.Finding.Evidence.Change != nil) {
 		return discoveryStale()
 	}
 	if c.Finding.Evidence.Change != nil {
@@ -164,7 +164,7 @@ func (s *Service) Stage(ctx context.Context, credential string) (Run, error) {
 	if r.CandidateSHA != "" {
 		return r, nil
 	}
-	if err = s.checkNative(ctx, credential, r); err != nil {
+	if err = s.checkNative(ctx, credential, r, true); err != nil {
 		return r, err
 	}
 	branch, expected := stageBranch(r, lease.TaskID), ""
@@ -355,7 +355,7 @@ func (s *Service) Publish(ctx context.Context, credential string, in Publication
 		return r, ErrValidation
 	}
 	var lease workflow.Lease
-	if err = s.checkNative(ctx, credential, r); err != nil {
+	if err = s.checkNative(ctx, credential, r, true); err != nil {
 		return r, err
 	}
 	var intent workflow.Intent
