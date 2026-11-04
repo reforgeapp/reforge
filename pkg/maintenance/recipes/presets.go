@@ -407,7 +407,7 @@ func protected(paths []string) []string {
 		name := strings.ToLower(base)
 		protect := guest.TestPath(file)
 		protect = protect || strings.HasPrefix(lower, "tests/") || strings.Contains(lower, "/tests/") || strings.HasPrefix(lower, "testdata/") || strings.Contains(lower, "/testdata/") || strings.Contains(lower, "/__tests__/") || strings.HasPrefix(lower, "__tests__/")
-		protect = protect || strings.Contains(lower, "/.github/workflows/") || strings.HasPrefix(lower, ".github/workflows/") || strings.HasPrefix(name, "package") || strings.HasSuffix(name, ".lock") || name == "go.mod" || name == "go.sum" || name == "pyproject.toml" || name == "poetry.lock" || strings.HasPrefix(name, "requirements") || name == "pytest.ini" || name == "tox.ini" || name == "setup.cfg" || name == "makefile"
+		protect = protect || strings.Contains(lower, "/.github/workflows/") || strings.HasPrefix(lower, ".github/workflows/") || strings.HasPrefix(name, "package.") || strings.HasPrefix(name, "package-") || strings.HasPrefix(name, "packages.") || strings.HasSuffix(name, ".lock") || name == "go.mod" || name == "go.sum" || name == "pyproject.toml" || name == "poetry.lock" || strings.HasPrefix(name, "requirements") || name == "pytest.ini" || name == "tox.ini" || name == "setup.cfg" || name == "makefile"
 		protect = protect || strings.HasPrefix(lower, "scripts/") || strings.Contains(lower, "/scripts/")
 		protect = protect || name == ".gitlab-ci.yml" || strings.HasPrefix(lower, ".gitea/workflows/") || strings.Contains(lower, "/.gitea/workflows/") || name == "setup.py" || name == "conftest.py" || name == "test.py" || name == ".coveragerc"
 		if protect {
