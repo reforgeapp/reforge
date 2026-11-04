@@ -164,7 +164,7 @@ func (s *Service) updatePlatformFailuresTx(ctx context.Context, tx pgx.Tx, org s
 }
 
 func (s *Service) releaseChangedAttemptsTx(ctx context.Context, tx pgx.Tx, org string) error {
-	rows, err := tx.Query(ctx, `SELECT a.finding_id::text,a.finding_version,a.capability,a.runs,a.max_runs FROM autopilot_attempts a JOIN maintenance_findings f ON f.org_id=a.org_id AND f.id=a.finding_id AND f.version=a.finding_version WHERE a.org_id=$1 AND f.state='open' AND f.last_seen>clock_timestamp()-interval '1 hour' AND a.outcome='blocked' AND a.blocker_kind IN ('platform','exhausted','unsupported','restore_runner','approve','reconnect','raise_limit') ORDER BY a.updated_at,a.finding_id`, org)
+	rows, err := tx.Query(ctx, `SELECT a.finding_id::text,a.finding_version,a.capability,a.runs,a.max_runs FROM autopilot_attempts a JOIN maintenance_findings f ON f.org_id=a.org_id AND f.id=a.finding_id AND f.version=a.finding_version WHERE a.org_id=$1 AND f.state='open' AND f.last_seen>clock_timestamp()-interval '1 hour' AND (a.outcome='blocked' AND a.blocker_kind IN ('platform','exhausted','unsupported','restore_runner','approve','reconnect','raise_limit') OR a.outcome='retry') ORDER BY a.updated_at,a.finding_id`, org)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (s *Service) releaseChangedAttemptsTx(ctx context.Context, tx pgx.Tx, org s
 		if a.runs >= a.maxRuns && a.maxRuns >= 100 {
 			_, err = tx.Exec(ctx, `UPDATE autopilot_attempts SET capability=$4,platform_retries=0,reason='No verified fix yet; waiting for new evidence or repair tools',updated_at=clock_timestamp() WHERE org_id=$1 AND finding_id=$2 AND finding_version=$3 AND capability=$5 AND outcome='blocked'`, org, a.finding, a.version, fingerprint, a.capability)
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE autopilot_attempts SET outcome='retry',blocker_kind='',reason='Repair tools or settings changed; one bounded attempt is available',retry_after=clock_timestamp(),platform_retries=0,max_runs=CASE WHEN runs>=max_runs THEN LEAST(100,max_runs+1) ELSE max_runs END,capability=$4,updated_at=clock_timestamp() WHERE org_id=$1 AND finding_id=$2 AND finding_version=$3 AND capability=$5 AND outcome='blocked'`, org, a.finding, a.version, fingerprint, a.capability)
+			_, err = tx.Exec(ctx, `UPDATE autopilot_attempts SET outcome='retry',blocker_kind='',reason='`+toolsChanged+`',retry_after=clock_timestamp(),platform_retries=0,max_runs=CASE WHEN runs>=max_runs THEN LEAST(100,max_runs+1) ELSE max_runs END,capability=$4,updated_at=clock_timestamp() WHERE org_id=$1 AND finding_id=$2 AND finding_version=$3 AND capability=$5 AND outcome IN ('blocked','retry')`, org, a.finding, a.version, fingerprint, a.capability)
 		}
 		if err != nil {
 			return err
