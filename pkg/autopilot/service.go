@@ -649,6 +649,10 @@ func (s *Service) queue(ctx context.Context, session auth.Session, org string, c
 			closable := []error{repair.ErrDuplicateFix, repair.ErrFollowUpsExhausted, repair.ErrOrphanFix}
 			if i := slices.IndexFunc(closable, func(e error) bool { return e.Error() == preview.Blockers[0] }); i >= 0 {
 				if err = s.repairs.CloseFix(ctx, session, org, preview.Context.Finding, closable[i]); err != nil {
+					var p *domain.ProviderError
+					if errors.As(err, &p) && p.Kind == "conflict" {
+						return s.record(ctx, org, c, "", "blocked", "Pull request was opened by another GitHub account or an earlier installation; close it on the forge", 0)
+					}
 					return errors.Join(s.record(ctx, org, c, "", "retry", err.Error(), 15*time.Minute), s.status(ctx, org, "Could not close a fix on "+c.name))
 				}
 				return s.record(ctx, org, c, "", "skipped", "Closed: "+preview.Blockers[0], 0)
