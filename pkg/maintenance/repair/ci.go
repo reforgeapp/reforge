@@ -675,7 +675,7 @@ func (e Engine) runCI(ctx context.Context, p Plan, out Report, files map[string]
 			return fail(modelFailure(err), err)
 		}
 		out.Turns++
-		inputTokens += result.Usage.InputTokens
+		inputTokens += result.Usage.InputTokens - min(result.Usage.CacheTokens, result.Usage.InputTokens)*9/10
 		e.logTurn(ctx, out.Turns, result)
 		said := strings.TrimSpace(result.Text)
 		for _, call := range result.ToolCalls {
