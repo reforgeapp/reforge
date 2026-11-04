@@ -30,6 +30,10 @@ vulnerabilities:
       - out/images/maintenance/usr/local/lib/node_modules/npm/node_modules/tar/package.json
     expired_at: 2026-12-16
     statement: npm bundles tar 7.x and fails with tar 8; extraction runs inside gVisor workspaces. Drop when npm ships tar 8.
+  - id: CVE-2026-140230
+    paths: *npmtar
+    expired_at: 2026-12-16
+    statement: npm bundles tar 7.x and fails with tar 8; extraction runs inside gVisor workspaces. Drop when npm ships tar 8.
   - id: CVE-2026-140235
     paths: *npmtar
     expired_at: 2026-12-16
