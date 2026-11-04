@@ -35,6 +35,27 @@ jobs:
       - name: Release version fixtures
         run: python3 scripts/test-release-version.py
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+      - name: Go vet and test
+        run: |
+          pkgs="$(go list -e ./... | grep -v '/pkg/httpapi/generated$')"
+          go vet $pkgs
+          go test $pkgs
+      - name: Web build
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
   vulnerabilities:
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +80,7 @@ jobs:
           extra_args: --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt
 
   images:
-    needs: [lint, vulnerabilities, secrets]
+    needs: [lint, test, vulnerabilities, secrets]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -74,6 +95,11 @@ jobs:
           - image: reforge-runner
             dockerfile: deploy/runner/Dockerfile
             context: .
+          - image: reforge-workspace-base
+            dockerfile: deploy/runner/Dockerfile
+            context: .
+            target: images
+            scan_only: true
           - image: reforge-agent
             dockerfile: deploy/runner/Dockerfile
             context: .
@@ -126,16 +152,15 @@ jobs:
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          skip-dirs: /app/gvisor
           exit-code: "1"
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.release-version != ''
+      - if: matrix.scan_only != true && github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.release-version != ''
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish scanned image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.release-version != ''
+        if: matrix.scan_only != true && github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.release-version != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.release-version }}

@@ -14,9 +14,12 @@ RUN cd /usr/local/lib/node_modules/npm/node_modules \
     done
 
 FROM golang:1.27.3-bookworm@sha256:21ade014faf952365b9ecbd8dbdb87176fbacb82fac9fb132d9f2a7b8cc3f132 AS images
+ARG BASE_REFRESH
 ARG GVISOR_RELEASE=20260914.0
 ARG GVISOR_SHA512=ff1c0577c8daa0e3511aedad554c3d5e20fa184b4ddd422454f573d60a8b9774f972755ca5c7f56588c5b4f42345b60b2ead077f35d7d3235e23f57c0fa194ca
-RUN apt-get update \
+RUN : "${BASE_REFRESH}" \
+ && apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends binutils bzip2 coreutils findutils grep sed python3 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node:26-bookworm@sha256:2aaae6d91f99fee84cfc92da9b52c22a185752d247746052bbc3f961e44478c6 /usr/local/bin/node /usr/local/bin/node
