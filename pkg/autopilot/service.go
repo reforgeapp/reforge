@@ -646,8 +646,9 @@ func (s *Service) queue(ctx context.Context, session auth.Session, org string, c
 			return errors.Join(s.record(ctx, org, c, "", "retry", err.Error(), wait, kind), s.status(ctx, org, message))
 		}
 		if len(preview.Blockers) > 0 {
-			if duplicate := preview.Blockers[0] == repair.ErrDuplicateFix.Error(); duplicate || preview.Blockers[0] == repair.ErrFollowUpsExhausted.Error() {
-				if err = s.repairs.CloseFix(ctx, session, org, preview.Context.Finding, duplicate); err != nil {
+			closable := []error{repair.ErrDuplicateFix, repair.ErrFollowUpsExhausted, repair.ErrOrphanFix}
+			if i := slices.IndexFunc(closable, func(e error) bool { return e.Error() == preview.Blockers[0] }); i >= 0 {
+				if err = s.repairs.CloseFix(ctx, session, org, preview.Context.Finding, closable[i]); err != nil {
 					return errors.Join(s.record(ctx, org, c, "", "retry", err.Error(), 15*time.Minute), s.status(ctx, org, "Could not close a fix on "+c.name))
 				}
 				return s.record(ctx, org, c, "", "skipped", "Closed: "+preview.Blockers[0], 0)

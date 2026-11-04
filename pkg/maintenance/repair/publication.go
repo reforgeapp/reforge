@@ -465,8 +465,9 @@ const MaxFollowUps = 5
 
 var ErrFollowUpsExhausted = errors.New("Reforge fix still failing CI after 5 follow-ups")
 var ErrDuplicateFix = errors.New("Duplicate of an older open Reforge fix")
+var ErrOrphanFix = errors.New("Branch is not a published Reforge fix")
 
-func (s *Service) CloseFix(ctx context.Context, session auth.Session, org string, f discovery.Finding, duplicate bool) error {
+func (s *Service) CloseFix(ctx context.Context, session auth.Session, org string, f discovery.Finding, reason error) error {
 	w, ok := s.reader.(writer)
 	change := f.Evidence.Change
 	if !ok || change == nil || !strings.HasPrefix(change.HeadBranch, "reforge/repair/") {
@@ -479,8 +480,11 @@ func (s *Service) CloseFix(ctx context.Context, session auth.Session, org string
 		}
 	}
 	comment := fmt.Sprintf("Reforge could not get CI passing after %d follow-ups and is closing this pull request. Still failing: %s.", MaxFollowUps, strings.Join(failing, ", "))
-	if duplicate {
+	switch reason {
+	case ErrDuplicateFix:
 		comment = "Reforge is closing this pull request because an older open Reforge pull request makes the same change."
+	case ErrOrphanFix:
+		comment = "Reforge is closing this pull request because it has no record of the repair that produced it. If the problem still exists, Reforge will find and fix it again."
 	}
 	return s.closeChange(ctx, session, w, org, f.RepositoryID, f.Evidence.ConnectionID, *change, comment)
 }

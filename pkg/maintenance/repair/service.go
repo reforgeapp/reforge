@@ -246,13 +246,13 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 				return err
 			}
 			if !owned {
-				out.Blockers = append(out.Blockers, "Branch is not a published Reforge fix")
+				out.Blockers = append(out.Blockers, ErrOrphanFix.Error())
 			}
 			if !replacement && rounds >= MaxFollowUps {
 				out.Blockers = append(out.Blockers, ErrFollowUpsExhausted.Error())
 			}
-			var own []byte
-			if err := tx.QueryRow(ctx, `SELECT coalesce(report->'patches','[]') FROM repair_runs WHERE org_id=$1 AND repository_id=$2 AND branch=$3 ORDER BY created_at LIMIT 1`, org, f.RepositoryID, followUp).Scan(&own); err != nil {
+			own := []byte("[]")
+			if err := tx.QueryRow(ctx, `SELECT coalesce(report->'patches','[]') FROM repair_runs WHERE org_id=$1 AND repository_id=$2 AND branch=$3 ORDER BY created_at LIMIT 1`, org, f.RepositoryID, followUp).Scan(&own); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 			rows, err := tx.Query(ctx, `SELECT coalesce(report->'patches','[]') FROM repair_runs WHERE org_id=$1 AND repository_id=$2 AND state='published' AND bot_revalidation_state NOT IN ('merged','closed') AND branch<>$3 AND created_at<(SELECT min(created_at) FROM repair_runs WHERE org_id=$1 AND branch=$3)`, org, f.RepositoryID, followUp)
