@@ -199,6 +199,7 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 	var poolVersion int64
 	var forgeProvider string
 	var priorFeedback string
+	var frozenFailed bool
 	attempts := 3
 	check := func(ctx context.Context, tx pgx.Tx, c connections.Connection) error {
 		actor, err := s.auth.ActorTx(ctx, tx, session, org)
@@ -235,6 +236,9 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 		}
 		priorFeedback, err = priorAttemptFeedbackTx(ctx, tx, org, current)
 		if err != nil {
+			return err
+		}
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM repair_runs WHERE org_id=$1 AND finding_id=$2 AND state='handoff' AND report->>'reason' LIKE 'Skipped:%' AND NOT coalesce((context#>>'{plan,owner}')::boolean,false))`, org, f.ID).Scan(&frozenFailed); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT native_id,name FROM repositories WHERE org_id=$1 AND id=$2`, org, f.RepositoryID).Scan(&ref.NativeID, &ref.FullName); err != nil {
@@ -354,7 +358,7 @@ func (s *Service) Preview(ctx context.Context, session auth.Session, org string,
 	if followUp != "" && !replacement {
 		targetSHA = f.Evidence.HeadSHA
 	}
-	owner := in.Owner && !(f.Source == "forge_change" && f.Evidence.Change != nil && f.Evidence.Ownership == "bot" && slices.Contains([]string{"renovate", "dependabot"}, f.Evidence.Bot) && !discovery.Conflicting(*f.Evidence.Change))
+	owner := in.Owner && !(f.Source == "forge_change" && f.Evidence.Change != nil && f.Evidence.Ownership == "bot" && slices.Contains([]string{"renovate", "dependabot"}, f.Evidence.Bot) && !discovery.Conflicting(*f.Evidence.Change) && !frozenFailed)
 	plan, err := freeze(in.Recipe, image, f.Evidence.HeadSHA, targetSHA, files, resolved.Policy.ForbiddenPaths, owner)
 	if err != nil {
 		return out, err
