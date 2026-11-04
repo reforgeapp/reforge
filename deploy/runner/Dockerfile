@@ -15,8 +15,8 @@ RUN cd /usr/local/lib/node_modules/npm/node_modules \
 
 FROM golang:1.27.3-bookworm@sha256:21ade014faf952365b9ecbd8dbdb87176fbacb82fac9fb132d9f2a7b8cc3f132 AS images
 ARG BASE_REFRESH
-ARG GVISOR_RELEASE=20260914.0
-ARG GVISOR_SHA512=ff1c0577c8daa0e3511aedad554c3d5e20fa184b4ddd422454f573d60a8b9774f972755ca5c7f56588c5b4f42345b60b2ead077f35d7d3235e23f57c0fa194ca
+ARG GVISOR_RELEASE=20261123.2
+ARG GVISOR_SHA512=bd0c27a0ad9489d5df82bce740512311db01755e2bc5be66564bbdf8febddf8eec46881a1d02fc79f7b2d167b6a320dc7596259df4d20f2e8dcf36db2273e967
 RUN : "${BASE_REFRESH}" \
  && apt-get update \
  && apt-get upgrade -y \
