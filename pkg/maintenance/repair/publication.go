@@ -16,6 +16,7 @@ import (
 	"github.com/reforgeapp/reforge/pkg/source"
 	"github.com/reforgeapp/reforge/pkg/workflow"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -538,6 +539,8 @@ func (s *Service) CloseReplaced(ctx context.Context, session auth.Session, org s
 	return nil
 }
 
+const StuckFixDays = 7
+
 func (s *Service) CloseObsolete(ctx context.Context, session auth.Session, org string) error {
 	w, ok := s.reader.(writer)
 	if !ok {
@@ -546,10 +549,11 @@ func (s *Service) CloseObsolete(ctx context.Context, session auth.Session, org s
 	type obsolete struct {
 		Repository, Connection string
 		Change                 []byte
+		Resolved               bool
 	}
 	var items []obsolete
 	if err := s.db.Tenant(ctx, org, "", func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT rr.repository_id::text,coalesce(rr.context#>>'{finding,evidence,connection_id}',''),rr.native_change FROM repair_runs rr JOIN maintenance_findings f ON f.org_id=rr.org_id AND f.id=rr.finding_id WHERE rr.org_id=$1 AND ($2::uuid[] IS NULL OR rr.repository_id=ANY($2)) AND rr.state='published' AND coalesce(rr.native_change->>'state','open')='open' AND f.state='resolved' AND coalesce(f.evidence#>>'{change,head_branch}','') NOT LIKE 'reforge/repair/%'`, org, session.AutomationRepositories())
+		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (rr.native_change->>'id') rr.repository_id::text,coalesce(rr.context#>>'{finding,evidence,connection_id}',''),rr.native_change,f.state='resolved' AND coalesce(f.evidence#>>'{change,head_branch}','') NOT LIKE 'reforge/repair/%' AS resolved FROM repair_runs rr JOIN maintenance_findings f ON f.org_id=rr.org_id AND f.id=rr.finding_id WHERE rr.org_id=$1 AND ($2::uuid[] IS NULL OR rr.repository_id=ANY($2)) AND rr.state='published' AND coalesce(rr.native_change->>'state','open')='open' AND (f.state='resolved' AND coalesce(f.evidence#>>'{change,head_branch}','') NOT LIKE 'reforge/repair/%' OR NOT EXISTS(SELECT 1 FROM repair_runs x WHERE x.org_id=rr.org_id AND x.repository_id=rr.repository_id AND x.branch=rr.branch AND x.updated_at>clock_timestamp()-make_interval(days=>$3)) AND NOT EXISTS(SELECT 1 FROM merge_operations o WHERE o.org_id=rr.org_id AND o.repository_id=rr.repository_id AND o.change_id=rr.native_change->>'id' AND o.state<>'blocked')) ORDER BY rr.native_change->>'id',resolved DESC`, org, session.AutomationRepositories(), StuckFixDays)
 		if err != nil {
 			return err
 		}
@@ -563,7 +567,11 @@ func (s *Service) CloseObsolete(ctx context.Context, session auth.Session, org s
 		if json.Unmarshal(item.Change, &change) != nil || !strings.HasPrefix(change.HeadBranch, "reforge/repair/") {
 			continue
 		}
-		if err := s.closeChange(ctx, session, w, org, item.Repository, item.Connection, change, "Reforge is closing this pull request: the problem it fixed is no longer present on "+change.TargetBranch+"."); err != nil {
+		comment := "Reforge is closing this pull request: the problem it fixed is no longer present on " + change.TargetBranch + "."
+		if !item.Resolved {
+			comment = "Reforge is closing this pull request: it has not been able to merge for " + strconv.Itoa(StuckFixDays) + " days; the finding will be repaired again against the current " + change.TargetBranch + "."
+		}
+		if err := s.closeChange(ctx, session, w, org, item.Repository, item.Connection, change, comment); err != nil {
 			return err
 		}
 	}
