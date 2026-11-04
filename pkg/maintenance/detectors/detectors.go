@@ -222,6 +222,8 @@ func parseManifest(name string, data []byte) ([]Dependency, []string) {
 	}
 }
 
+var inertGoDirectives = map[string]bool{"toolchain": true, "godebug": true, "tool": true, "retract": true, "ignore": true}
+
 var goRequire = regexp.MustCompile(`^\s*([^\s]+)\s+([^\s]+)(?:\s+//.*)?$`)
 
 func parseGo(name string, data []byte) ([]Dependency, []string) {
@@ -229,10 +231,15 @@ func parseGo(name string, data []byte) ([]Dependency, []string) {
 	var out []Dependency
 	reasons := []string{}
 	inBlock := false
+	inInert := false
 	seen := map[string]bool{}
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
 		if trim == "" || strings.HasPrefix(trim, "//") {
+			continue
+		}
+		if inInert {
+			inInert = trim != ")"
 			continue
 		}
 		if strings.HasPrefix(trim, "require (") {
@@ -252,6 +259,10 @@ func parseGo(name string, data []byte) ([]Dependency, []string) {
 		} else if !inBlock {
 			keyword := strings.Fields(trim)
 			if len(keyword) == 0 || keyword[0] == "module" || keyword[0] == "go" {
+				continue
+			}
+			if inertGoDirectives[keyword[0]] && len(keyword) > 1 {
+				inInert = keyword[1] == "(" && len(keyword) == 2
 				continue
 			}
 			reasons = append(reasons, "unsupported or malformed go.mod directive")

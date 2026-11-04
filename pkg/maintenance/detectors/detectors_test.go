@@ -75,6 +75,14 @@ func TestGoUnsupportedAndUnterminatedSyntaxIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestGoVersionNeutralDirectivesAreComplete(t *testing.T) {
+	content := "module example\n\ngo 1.27.3\n\ntoolchain go1.27.4\n\ngodebug default=go1.26\n\ntool (\n\tgolang.org/x/tools/cmd/stringer\n)\n\nrequire golang.org/x/net v0.62.0\n"
+	r := Compare(nil, map[string][]byte{"go.mod": []byte(content)})
+	if !r.Complete || len(r.Reasons) != 0 {
+		t.Fatalf("version-neutral directives rejected: %+v", r)
+	}
+}
+
 func TestBotConfigurationDynamicExtendsUnknown(t *testing.T) {
 	r := BotConfiguration(map[string][]byte{
 		"renovate.json":          []byte(`{"extends":["config:recommended"]}`),
