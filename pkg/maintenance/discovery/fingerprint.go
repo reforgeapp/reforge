@@ -30,12 +30,19 @@ func canonical(in Observation) Observation {
 }
 func Fingerprint(org string, in Observation) string {
 	in = canonical(in)
+	if staleBot(in) {
+		in.Evidence.Dependencies = nil
+	}
 	return digest(struct {
 		Version                                                                   int
 		Org, Repository, Connection, Source, SourceID, Category, Target, Advisory string
 		Dependencies                                                              []detectors.Dependency
 	}{1, org, in.RepositoryID, in.Evidence.ConnectionID, in.Source, in.SourceID, in.Category, in.Evidence.TargetBranch, in.Evidence.AdvisoryID, in.Evidence.Dependencies})
 }
+func staleBot(in Observation) bool {
+	return in.Evidence.Bot != "" && in.Evidence.Change != nil && Conflicting(*in.Evidence.Change)
+}
+
 func Overlap(a, b []detectors.Dependency) bool {
 	seen := map[string]bool{}
 	key := func(d detectors.Dependency) string { return d.Ecosystem + "\x00" + d.Manifest + "\x00" + d.Name }

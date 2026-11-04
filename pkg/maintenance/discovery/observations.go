@@ -60,8 +60,9 @@ func ObserveTx(ctx context.Context, tx pgx.Tx, org string, in Observation, actor
 		change.Body = ""
 		change.URL = ""
 		digestEvidence.Change = &change
-		if in.Evidence.Bot != "" && Conflicting(change) {
-			digestEvidence.TargetSHA = change.TargetSHA
+		if staleBot(in) {
+			change.TargetSHA, change.MergeSHA = "", ""
+			digestEvidence.TargetSHA, digestEvidence.Behind, digestEvidence.Dependencies = "", 0, nil
 		}
 	}
 	evidenceDigest := digest(digestEvidence)
