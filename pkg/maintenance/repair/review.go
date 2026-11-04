@@ -67,7 +67,17 @@ func (s *Service) recordReview(ctx context.Context, tx pgx.Tx, l workflow.Lease,
 		evidence.Provenance = "LLM repository review at " + trigger.Evidence.HeadSHA
 		evidence.Review = &discovery.ReviewEvidence{Path: f.Path, Line: f.Line, Confidence: f.Confidence, Objective: f.Objective, Detail: f.Detail}
 		key := sha256.Sum256([]byte(f.Category + "\x00" + f.Path + "\x00" + strings.ToLower(f.Title)))
-		_, err := discovery.ObserveTx(ctx, tx, l.OrgID, discovery.Observation{RepositoryID: l.RepositoryID, Source: "repository_review", SourceID: "review:" + hex.EncodeToString(key[:12]), Category: f.Category, Severity: f.Severity, Title: f.Title, Evidence: evidence}, actor, l.TaskID)
+		sourceID := "review:" + hex.EncodeToString(key[:12])
+		if f.Path != "" {
+			var covered bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM maintenance_findings WHERE org_id=$1 AND repository_id=$2 AND source='repository_review' AND state='open' AND category=$3 AND evidence#>>'{review,path}'=$4 AND source_id<>$5)`, l.OrgID, l.RepositoryID, f.Category, f.Path, sourceID).Scan(&covered); err != nil {
+				return err
+			}
+			if covered {
+				continue
+			}
+		}
+		_, err := discovery.ObserveTx(ctx, tx, l.OrgID, discovery.Observation{RepositoryID: l.RepositoryID, Source: "repository_review", SourceID: sourceID, Category: f.Category, Severity: f.Severity, Title: f.Title, Evidence: evidence}, actor, l.TaskID)
 		if err != nil {
 			return err
 		}

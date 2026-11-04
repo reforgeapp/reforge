@@ -343,7 +343,7 @@ func CheckRepairOverlapTx(ctx context.Context, tx pgx.Tx, f Finding) error {
 		if err = json.Unmarshal(body, &evidence); err != nil {
 			return err
 		}
-		if other == f.ID || evidence.TargetBranch == f.Evidence.TargetBranch && Overlap(evidence.Dependencies, f.Evidence.Dependencies) {
+		if other == f.ID || evidence.TargetBranch == f.Evidence.TargetBranch && (Overlap(evidence.Dependencies, f.Evidence.Dependencies) || sameReviewPath(evidence, f.Evidence)) {
 			return ErrDuplicate
 		}
 	}
@@ -360,4 +360,8 @@ AND r.state='published' AND r.branch=$3 AND r.context->>'follow_up_branch'=$3`, 
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO maintenance_repairs(org_id,finding_id,repository_id,task_id,evidence_digest) VALUES($1,$2,$3,$4,$5)`, f.OrgID, f.ID, f.RepositoryID, taskID, f.EvidenceDigest)
 	return err
+}
+
+func sameReviewPath(a, b Evidence) bool {
+	return a.Review != nil && b.Review != nil && a.Review.Path != "" && a.Review.Path == b.Review.Path
 }
